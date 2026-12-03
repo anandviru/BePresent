@@ -11,6 +11,14 @@ targets:
     platform: iOS
     sources:
       - BePresent
+      - Shared/PickupReportContext.swift
+    dependencies:
+      - target: BePresentActivityReport
+        embed: true
+    entitlements:
+      path: BePresent.entitlements
+      properties:
+        com.apple.developer.family-controls: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.anandviru.bepresent
@@ -18,6 +26,29 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: BePresent
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+  BePresentActivityReport:
+    type: extensionkit-extension
+    platform: iOS
+    sources:
+      - BePresentActivityReport
+      - Shared/PickupReportContext.swift
+    info:
+      path: BePresentActivityReport/Info.plist
+      properties:
+        EXAppExtensionAttributes:
+          EXExtensionPointIdentifier: com.apple.deviceactivityui.report-extension
+    entitlements:
+      path: BePresentActivityReport/Report.entitlements
+      properties:
+        com.apple.developer.family-controls: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.anandviru.bepresent.activityreport
+        APPLICATION_EXTENSION_API_ONLY: YES
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
