@@ -404,6 +404,7 @@ struct AppRow: View {
                         .font(.body.monospacedDigit())
                         .foregroundStyle(Theme.secondaryText)
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 name
