@@ -55,18 +55,6 @@ private func pickupCounts<Bucket: Hashable>(
     return counts
 }
 
-/// Pickups in one Screen Time segment. The Pickups tab and the Today page both
-/// count with this so their numbers agree.
-func pickups(in segment: DeviceActivityData.ActivitySegment) async -> Int {
-    var count = segment.totalPickupsWithoutApplicationActivity
-    for await category in segment.categories {
-        for await application in category.applications {
-            count += application.numberOfPickups
-        }
-    }
-    return count
-}
-
 private let pickupSage = Color(red: 0.42, green: 0.68, blue: 0.52)
 
 struct DailyPickupView: View {
