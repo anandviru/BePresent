@@ -12,6 +12,8 @@ targets:
     sources:
       - BePresent
       - Shared/PickupReportContext.swift
+      - Shared/Theme.swift
+      - Shared/Brand.xcassets
     dependencies:
       - target: BePresentActivityReport
         embed: true
@@ -42,6 +44,8 @@ targets:
     sources:
       - BePresentActivityReport
       - Shared/PickupReportContext.swift
+      - Shared/Theme.swift
+      - Shared/Brand.xcassets
     info:
       path: BePresentActivityReport/Info.plist
       properties:
@@ -65,8 +69,27 @@ targets:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: BePresent Report App Store Screen Time
+  BePresentTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - BePresentTests
+      # The Today page is drawn by the report extension; test its views directly.
+      - BePresentActivityReport/TodayUsageReport.swift
+      - Shared/PickupReportContext.swift
+      - Shared/Theme.swift
+    dependencies:
+      - target: BePresent
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.anandviru.bepresent.tests
+        TARGETED_DEVICE_FAMILY: "1"
 schemes:
   BePresent:
     build:
       targets:
         BePresent: all
+    test:
+      targets:
+        - BePresentTests

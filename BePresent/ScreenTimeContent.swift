@@ -3,13 +3,21 @@ import FamilyControls
 import SwiftUI
 
 @MainActor
-struct ScreenTimeContent<Content: View>: View {
+struct ScreenTimeContent<Header: View, Content: View>: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var authorizationCenter = AuthorizationCenter.shared
     @StateObject private var access = ScreenTimeAccess.shared
+    private let header: () -> Header
     private let content: () -> Content
+    private let promptPadding: CGFloat
 
-    init(@ViewBuilder content: @escaping () -> Content) {
+    /// `header` is shown above the access prompt and the progress indicator,
+    /// which get `promptPadding` on each side.
+    init(promptPadding: CGFloat = 0,
+         @ViewBuilder header: @escaping () -> Header,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.promptPadding = promptPadding
+        self.header = header
         self.content = content
     }
 
@@ -18,9 +26,15 @@ struct ScreenTimeContent<Content: View>: View {
             if access.isAuthorized {
                 content()
             } else if access.isRequesting || access.shouldRestore {
-                ProgressView("Checking Screen Time access…")
+                VStack(alignment: .leading, spacing: 16) {
+                    header()
+                    ProgressView("Checking Screen Time access…")
+                        .frame(maxWidth: .infinity)
+                }
+                .padding(.horizontal, promptPadding)
             } else {
                 VStack(alignment: .leading, spacing: 12) {
+                    header()
                     Text("Allow Screen Time access to see activity on this iPhone.")
                     Button("Allow Screen Time Access") { access.requestAccess() }
                         .buttonStyle(.borderedProminent)
@@ -31,6 +45,7 @@ struct ScreenTimeContent<Content: View>: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, promptPadding)
             }
         }
         .task { access.restoreIfNeeded() }
@@ -40,6 +55,12 @@ struct ScreenTimeContent<Content: View>: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { access.restoreIfNeeded() }
         }
+    }
+}
+
+extension ScreenTimeContent where Header == EmptyView {
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.init(header: { EmptyView() }, content: content)
     }
 }
 
