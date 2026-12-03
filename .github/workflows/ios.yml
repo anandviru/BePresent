@@ -8,10 +8,13 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    # Apple-silicon macos-26 runners were not being assigned; Intel ones are.
+    runs-on: macos-26-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: ci/select-xcode.sh
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
