@@ -8,7 +8,11 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +29,6 @@ jobs:
       - name: Upload unsigned build
         uses: actions/upload-artifact@v4
         with:
-          name: BePresent-unsigned
+          name: BePresent-unsigned-${{ matrix.os }}
           path: build/Build/Products/Debug-iphoneos/BePresent.app
           if-no-files-found: error
