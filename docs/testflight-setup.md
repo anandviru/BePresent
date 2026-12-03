@@ -28,9 +28,8 @@ GitHub's secrets page.
 GitHub needs an **Apple Distribution** certificate together with its private
 key, packed in a `.p12` file with a password.
 
-**Shortcut:** if you already have a `.p12` file for the "BePresent
-Distribution" certificate (for example, one you downloaded from Codemagic when
-it was created), skip to 2d.
+**Shortcut:** if you already have a `.p12` file for an Apple Distribution
+certificate that the two profiles below use, skip to 2d.
 
 Otherwise, make a new one. You need **Git Bash**, which comes with
 [Git for Windows](https://git-scm.com/download/win).
@@ -58,8 +57,7 @@ Windows folder path. This makes `dist.key` (keep it secret) and `dist.csr` in
    **Download**. You get `distribution.cer` in your Downloads folder.
 
 If Apple says you have reached the limit of distribution certificates, revoke
-one you no longer use. Revoking the one Codemagic uses will stop Codemagic
-builds.
+one you no longer use. Do not revoke the one GitHub currently signs with.
 
 ### 2c. Turn it into a .p12 file
 
@@ -86,7 +84,7 @@ The contents of `dist.p12.txt` are `DIST_CERT_P12_BASE64`.
 
 ### 2e. Point the two profiles at the new certificate
 
-Skip this if you used the shortcut with the existing Codemagic certificate.
+Skip this if you used the shortcut with a certificate the profiles already use.
 
 1. Go to [Profiles](https://developer.apple.com/account/resources/profiles/list).
 2. Click **BePresent App Store Screen Time**, then **Edit**.
