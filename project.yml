@@ -39,6 +39,7 @@ targets:
     info:
       path: BePresentActivityReport/Info.plist
       properties:
+        CFBundleDisplayName: BePresent Activity Report
         EXAppExtensionAttributes:
           EXExtensionPointIdentifier: com.apple.deviceactivityui.report-extension
     entitlements:
