@@ -240,7 +240,7 @@ struct HourlyPickupView: View {
 
         ScreenTimeCard("Busiest hour") {
             if let hour = peakHours.first {
-                let average = (Double(highest) / days).formatted(.number.precision(.fractionLength(1...2)))
+                let average = Int((Double(highest) / days).rounded()).formatted()
                 Text("\(hourLabel(hour))–\(hourLabel((hour + 1) % 24)) · \(average) pickups/day")
                     .font(.subheadline.weight(.semibold))
                 if peakHours.count > 1 {
@@ -254,30 +254,7 @@ struct HourlyPickupView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Chart(counts.keys.sorted(), id: \.self) { hour in
-                let count = counts[hour, default: 0]
-                let average = Double(count) / days
-                BarMark(x: .value("Hour", Double(hour)), y: .value("Average pickups", average))
-                    .foregroundStyle(peakHours.contains(hour) ? pickupSage : pickupSage.opacity(0.45))
-                    .accessibilityLabel(hourLabel(hour))
-                    .accessibilityValue("\(average.formatted(.number.precision(.fractionLength(1...2)))) pickups per day")
-            }
-            .chartXScale(domain: -0.5...23.5)
-            .chartYScale(domain: 0...max(1, Double(highest) / days))
-            .chartXAxis {
-                AxisMarks(values: [0.0, 6.0, 12.0, 18.0]) { value in
-                    AxisGridLine()
-                    AxisTick()
-                    AxisValueLabel {
-                        if let hour = value.as(Double.self) {
-                            Text(hourLabel(Int(hour)))
-                        }
-                    }
-                }
-            }
-            .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
-            .frame(height: 130)
-            Text("Average reported pickups by local hour over the last 7 full days.")
+            Text("Daily average for this hour over the last 7 full days.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
