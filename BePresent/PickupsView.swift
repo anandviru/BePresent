@@ -4,6 +4,8 @@ import SwiftUI
 
 struct PickupsView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @ScaledMetric(relativeTo: .body) private var dailyReportHeight = 760.0
+    @ScaledMetric(relativeTo: .body) private var hourlyReportHeight = 285.0
     @State private var authorization = AuthorizationCenter.shared.authorizationStatus
     @State private var isRequesting = false
     @State private var errorMessage: String?
@@ -13,14 +15,18 @@ struct PickupsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 if authorization == .approved {
                     TimelineView(.periodic(from: .now, by: 60)) { timeline in
-                        if let day = Calendar.current.dateInterval(of: .day, for: timeline.date) {
-                            DeviceActivityReport(.pickups, filter: DeviceActivityFilter(segment: .daily(during: day)))
-                                .id(day.start)
-                                .frame(height: 150)
+                        let period = PickupReportingPeriod(now: timeline.date)
+                        if let month = period.month, let week = period.week {
+                            DeviceActivityReport(.pickups, filter: DeviceActivityFilter(segment: .daily(during: month)))
+                                .id(month.start)
+                                .frame(height: dailyReportHeight)
+
+                            DeviceActivityReport(.pickupHours, filter: DeviceActivityFilter(segment: .hourly(during: week)))
+                                .frame(height: hourlyReportHeight)
                         }
                     }
                 } else {
-                    Text("Allow Screen Time access to see today’s pickups on this iPhone.")
+                    Text("Allow Screen Time access to see pickup history on this iPhone.")
                     Button("Allow Screen Time Access") {
                         Task { await requestAccess() }
                     }
