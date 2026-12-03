@@ -207,8 +207,6 @@ struct RootView: View {
                 .tabItem { Label("History", systemImage: "chart.bar.xaxis") }
             NavigationStack { PickupsView() }
                 .tabItem { Label("Pickups", systemImage: "iphone") }
-            NavigationStack { DiagnosticsView(tracker: tracker) }
-                .tabItem { Label("Diagnostics", systemImage: "waveform.path") }
             NavigationStack { SettingsView(tracker: tracker) }
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
@@ -233,6 +231,8 @@ struct TodayView: View {
                     Text("Make a little room for what matters.")
                         .foregroundStyle(.secondary)
                 }
+                TodayScreenTimeView()
+
                 VStack(spacing: 16) {
                     Image(systemName: "leaf.fill")
                         .font(.system(size: 30))
@@ -267,8 +267,6 @@ struct TodayView: View {
                 }
                 Text("Totals include complete manual breaks ending today.")
                     .font(.caption).foregroundStyle(.secondary)
-                Label("Automatic tracking is experimental. See Diagnostics for observed events.", systemImage: "info.circle")
-                    .font(.footnote).foregroundStyle(.secondary)
             }
             .padding(20)
         }
@@ -307,36 +305,6 @@ struct HistoryView: View {
             }
         }
         .navigationTitle("History")
-    }
-}
-
-struct DiagnosticsView: View {
-    @ObservedObject var tracker: Tracker
-
-    var body: some View {
-        List {
-            Section {
-                Text("This build logs protected-data availability and app lifecycle callbacks when iOS delivers them. It does not detect physical pickups or guarantee lock/unlock coverage. Missing events are expected when the app is suspended or terminated.")
-                    .font(.subheadline)
-                Button("Log test marker") { tracker.event("User test marker") }
-                ShareLink(item: tracker.state.events.reversed().map { "\($0.date.ISO8601Format()) | \($0.label)" }.joined(separator: "\n")) {
-                    Label("Share event log", systemImage: "square.and.arrow.up")
-                }
-                .disabled(tracker.state.events.isEmpty)
-            } header: {
-                Text("Feasibility test")
-            }
-            Section("Latest events") {
-                ForEach(tracker.state.events) { event in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(event.label)
-                        Text(event.date.formatted(.iso8601))
-                            .font(.caption.monospaced()).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-        .navigationTitle("Diagnostics")
     }
 }
 

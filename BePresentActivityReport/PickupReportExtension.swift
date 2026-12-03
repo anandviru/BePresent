@@ -8,6 +8,7 @@ struct PickupReportExtension: DeviceActivityReportExtension {
         DailyPickupReport { DailyPickupView(counts: $0) }
         HourlyPickupReport { HourlyPickupView(counts: $0) }
         CalendarPickupReport { CalendarPickupView(counts: $0) }
+        TodayUsageReport { TodayUsageReportView(usage: $0) }
     }
 }
 
@@ -77,7 +78,7 @@ struct DailyPickupView: View {
     }
 
     private var todayCard: some View {
-        PickupCard("Today’s pickups") {
+        ScreenTimeCard("Today’s pickups") {
             if let count = counts[period.today] {
                 Text(count.formatted())
                     .font(.largeTitle.bold().monospacedDigit())
@@ -97,7 +98,7 @@ struct DailyPickupView: View {
         let highest = dailyCounts.max() ?? 0
         let busiest = recentDays.filter { highest > 0 && counts[$0] == highest }
 
-        return PickupCard("Last 7 days") {
+        return ScreenTimeCard("Last 7 days") {
             if let latest = busiest.last {
                 Text("Peak: \(latest.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())) · \(highest.formatted()) pickups")
                     .font(.subheadline.weight(.semibold))
@@ -176,7 +177,7 @@ struct CalendarPickupView: View {
         let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 4), count: 7)
         let peak = max(1, days.compactMap { counts[$0] }.max() ?? 0)
 
-        return PickupCard("Last 30 days") {
+        return ScreenTimeCard("Last 30 days") {
             LazyVGrid(columns: columns, spacing: 4) {
                 ForEach(0..<7) { column in
                     let weekday = (calendar.firstWeekday - 1 + column) % 7
@@ -237,7 +238,7 @@ struct HourlyPickupView: View {
         let peakHours = (0..<24).filter { highest > 0 && counts[$0] == highest }
         let days = Double(PickupReportingPeriod.weekDays)
 
-        PickupCard("Busiest hour") {
+        ScreenTimeCard("Busiest hour") {
             if let hour = peakHours.first {
                 let average = (Double(highest) / days).formatted(.number.precision(.fractionLength(1...2)))
                 Text("\(hourLabel(hour))–\(hourLabel((hour + 1) % 24)) · \(average) pickups/day")
@@ -291,7 +292,7 @@ struct HourlyPickupView: View {
     }
 }
 
-private struct PickupCard<Content: View>: View {
+struct ScreenTimeCard<Content: View>: View {
     let title: LocalizedStringKey
     let content: Content
 

@@ -2,6 +2,7 @@ import DeviceActivity
 import SwiftUI
 
 extension DeviceActivityReport.Context {
+    static let todayUsage = Self("BePresent Today Usage")
     static let pickups = Self("BePresent Pickups")
     static let pickupCalendar = Self("BePresent Pickup Calendar")
     static let pickupHours = Self("BePresent Pickup Hours")
