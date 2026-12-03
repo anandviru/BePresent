@@ -194,14 +194,12 @@ struct BePresentApp: App {
     }
 }
 
-private let sage = Color(red: 0.33, green: 0.55, blue: 0.42)
-
 struct RootView: View {
     @ObservedObject var tracker: Tracker
 
     var body: some View {
         TabView {
-            NavigationStack { TodayView(tracker: tracker) }
+            NavigationStack { TodayView() }
                 .tabItem { Label("Today", systemImage: "leaf") }
             NavigationStack { HistoryView(tracker: tracker) }
                 .tabItem { Label("History", systemImage: "chart.bar.xaxis") }
@@ -210,12 +208,15 @@ struct RootView: View {
             NavigationStack { SettingsView(tracker: tracker) }
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
-        .tint(sage)
+        .tint(Theme.accent)
     }
 }
 
-struct TodayView: View {
+/// Start or end a self-reported manual break. This used to sit on the Today
+/// page; it lives at the top of History now that Today shows Screen Time only.
+struct ManualBreakSection: View {
     @ObservedObject var tracker: Tracker
+
     private var manualToday: [BreakSession] {
         tracker.state.sessions.filter {
             $0.source == .manual && Calendar.current.isDateInToday($0.end)
@@ -223,64 +224,20 @@ struct TodayView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Less screen.\nMore life.")
-                        .font(.largeTitle.weight(.semibold))
-                    Text("Make a little room for what matters.")
-                        .foregroundStyle(.secondary)
+        Section {
+            if let start = tracker.state.manualStart {
+                LabeledContent("Manual break in progress") {
+                    Text(start, style: .timer).monospacedDigit()
                 }
-                TodayScreenTimeView()
-
-                VStack(spacing: 16) {
-                    Image(systemName: "leaf.fill")
-                        .font(.system(size: 30))
-                        .foregroundStyle(sage)
-                        .accessibilityHidden(true)
-                    if let start = tracker.state.manualStart {
-                        Text("Manual break in progress").font(.subheadline)
-                        Text(start, style: .timer)
-                            .font(.system(.largeTitle, design: .rounded).weight(.light))
-                            .monospacedDigit()
-                        Button("End break") { tracker.finishManual() }
-                            .buttonStyle(.borderedProminent)
-                    } else {
-                        Text("Last recorded manual break").font(.subheadline)
-                        Text(tracker.state.sessions.first(where: { $0.source == .manual }).map { durationText($0.seconds) } ?? "—")
-                            .font(.system(size: 52, weight: .light, design: .rounded))
-                            .minimumScaleFactor(0.5)
-                        Button("Start a break") { tracker.startManual() }
-                            .buttonStyle(.borderedProminent)
-                    }
-                    Text("Manual breaks are self-reported, not measured screen inactivity.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(24)
-                .background(sage.opacity(0.14), in: RoundedRectangle(cornerRadius: 28))
-                Text("Today's manual breaks").font(.headline)
-                HStack(alignment: .top, spacing: 12) {
-                    metric("Recorded time", durationText(manualToday.reduce(0) { $0 + $1.seconds }))
-                    metric("Breaks ended", "\(manualToday.count)")
-                }
-                Text("Totals include complete manual breaks ending today.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Button("End break") { tracker.finishManual() }
+            } else {
+                Button("Start a break") { tracker.startManual() }
             }
-            .padding(20)
+        } header: {
+            Text("Manual break")
+        } footer: {
+            Text("Today: \(manualToday.count) ended · \(durationText(manualToday.reduce(0) { $0 + $1.seconds })). Manual breaks are self-reported, not measured screen inactivity.")
         }
-        .navigationTitle("BePresent")
-    }
-
-    private func metric(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.title2.weight(.medium)).monospacedDigit()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
     }
 }
 
@@ -289,6 +246,7 @@ struct HistoryView: View {
 
     var body: some View {
         List {
+            ManualBreakSection(tracker: tracker)
             if tracker.state.sessions.isEmpty {
                 ContentUnavailableView("No breaks yet", systemImage: "leaf", description: Text("Your recorded breaks will appear here."))
             }

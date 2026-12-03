@@ -29,3 +29,43 @@ jobs:
           name: BePresent-unsigned
           path: build/Build/Products/Debug-iphoneos/BePresent.app
           if-no-files-found: error
+
+  simulator-tests:
+    # Hour-state tests and Today page snapshots with sample data. Screen Time
+    # itself only works on a physical iPhone.
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: ci/select-xcode.sh
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Pick an iPhone simulator
+        run: |
+          udid="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          for runtime in sorted(devices, reverse=True):
+              if "iOS" not in runtime:
+                  continue
+              for device in devices[runtime]:
+                  if device["name"].startswith("iPhone"):
+                      print(device["udid"]); sys.exit()
+          ')"
+          echo "Using simulator $udid"
+          echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
+      - name: Run tests
+        run: |
+          set -o pipefail
+          TEST_RUNNER_SNAPSHOT_DIR="$PWD/snapshots" xcodebuild test -project BePresent.xcodeproj -scheme BePresent \
+            -destination "id=$SIM_UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+      - name: Upload Today page snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: today-snapshots
+          path: snapshots
+          if-no-files-found: warn

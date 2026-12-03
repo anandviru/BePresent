@@ -8,7 +8,7 @@ struct PickupReportExtension: DeviceActivityReportExtension {
         DailyPickupReport { DailyPickupView(counts: $0) }
         HourlyPickupReport { HourlyPickupView(counts: $0) }
         CalendarPickupReport { CalendarPickupView(counts: $0) }
-        TodayUsageReport { TodayUsageReportView(usage: $0) }
+        TodayUsageReport { TodayPageView(usage: $0) }
     }
 }
 
@@ -49,16 +49,22 @@ private func pickupCounts<Bucket: Hashable>(
     var counts: [Bucket: Int] = [:]
     for await device in data {
         for await segment in device.activitySegments {
-            var count = segment.totalPickupsWithoutApplicationActivity
-            for await category in segment.categories {
-                for await application in category.applications {
-                    count += application.numberOfPickups
-                }
-            }
-            counts[bucket(segment.dateInterval.start), default: 0] += count
+            counts[bucket(segment.dateInterval.start), default: 0] += await pickups(in: segment)
         }
     }
     return counts
+}
+
+/// Pickups in one Screen Time segment. The Pickups tab and the Today page both
+/// count with this so their numbers agree.
+func pickups(in segment: DeviceActivityData.ActivitySegment) async -> Int {
+    var count = segment.totalPickupsWithoutApplicationActivity
+    for await category in segment.categories {
+        for await application in category.applications {
+            count += application.numberOfPickups
+        }
+    }
+    return count
 }
 
 private let pickupSage = Color(red: 0.42, green: 0.68, blue: 0.52)
