@@ -62,6 +62,14 @@ jobs:
           set -o pipefail
           TEST_RUNNER_SNAPSHOT_DIR="$PWD/snapshots" xcodebuild test -project BePresent.xcodeproj -scheme BePresent \
             -destination "id=$SIM_UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+      - name: Print snapshots (temporary, for remote review)
+        if: always()
+        run: |
+          for f in snapshots/*.png; do
+            echo "SNAPSHOT-BEGIN $(basename "$f")"
+            base64 -i "$f" | fold -w 4000
+            echo "SNAPSHOT-END"
+          done
       - name: Upload Today page snapshots
         if: always()
         uses: actions/upload-artifact@v4
