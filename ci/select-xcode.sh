@@ -6,6 +6,7 @@ MIN_VERSION="${MIN_XCODE_VERSION:-26.4}"
 
 best=""
 best_version=""
+ls -d /Applications/Xcode*.app || true
 for app in /Applications/Xcode_*.app; do
   name="$(basename "$app" .app)"
   version="${name#Xcode_}"
