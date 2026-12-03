@@ -10,8 +10,11 @@ workflows:
       app_store_connect: BePresent ASC
     environment:
       ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.anandviru.bepresent
+        provisioning_profiles:
+          - BePresent App Store Family Controls
+          - BePresent Activity Report App Store
+        certificates:
+          - BePresent Distribution
       xcode: latest
     scripts:
       - name: Generate Xcode project
