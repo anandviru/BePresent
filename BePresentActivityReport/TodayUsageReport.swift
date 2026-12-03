@@ -188,7 +188,7 @@ struct TodayPageContent: View {
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if typeSize.isAccessibilitySize {
+            if typeSize >= .xxxLarge {
                 VStack(spacing: 10) {
                     screenTimeCard
                     pickupsCard
@@ -267,6 +267,7 @@ struct TodayPageContent: View {
                 Text("Minutes of phone use each hour.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(0..<24, id: \.self) { hour in
@@ -289,6 +290,7 @@ struct TodayPageContent: View {
                 Text(detail(for: hour, clock: clock))
                     .font(.subheadline.weight(.medium).monospacedDigit())
                     .foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
                     .accessibilityAddTraits(.updatesFrequently)
             }
@@ -386,19 +388,33 @@ struct AppRow: View {
     let duration: String
 
     @ScaledMetric(relativeTo: .body) private var minHeight = 36.0
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(alignment: .center, spacing: Self.spacing) {
             icon
                 .frame(width: Self.iconSize, height: Self.iconSize)
-            name
-                .font(.body)
-                .lineLimit(1)
+            if typeSize.isAccessibilitySize {
+                // Too wide for one line: put the duration under the name.
+                VStack(alignment: .leading, spacing: 2) {
+                    name
+                        .font(.body)
+                        .lineLimit(2)
+                    Text(duration)
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(Theme.secondaryText)
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(duration)
-                .font(.body.monospacedDigit())
-                .lineLimit(1)
-                .layoutPriority(1)
+            } else {
+                name
+                    .font(.body)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(duration)
+                    .font(.body.monospacedDigit())
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            }
         }
         .foregroundStyle(Theme.text)
         .frame(minHeight: minHeight)
@@ -443,19 +459,19 @@ struct HourTile: View {
     private let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 1) {
             Text(hourText(hour, uppercase: false))
-                .font(.subheadline.weight(.semibold))
+                .font(.footnote.weight(.semibold))
             // The second line always takes up space, even when it is blank.
             Text(minutesText ?? " ")
-                .font(.caption.monospacedDigit())
+                .font(.caption2.monospacedDigit())
                 .opacity(minutesText == nil ? 0 : 1)
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.6)
+        .minimumScaleFactor(0.7)
         .foregroundStyle(phase == .future ? Theme.secondaryText : Theme.text)
-        .padding(4)
-        .frame(maxWidth: .infinity)
+        .padding(3)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .aspectRatio(1, contentMode: .fit)
         .background(fill, in: shape)
         .overlay {
