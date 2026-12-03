@@ -213,15 +213,12 @@ struct HourlyPickupView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Chart {
-                ForEach(0..<24) { hour in
-                    if let count = counts[hour] {
-                        BarMark(x: .value("Hour", Double(hour)), y: .value("Pickups", count))
-                            .foregroundStyle(peakHours.contains(hour) ? pickupSage : pickupSage.opacity(0.45))
-                            .accessibilityLabel(hourLabel(hour))
-                            .accessibilityValue(count.formatted())
-                    }
-                }
+            Chart(counts.keys.sorted(), id: \.self) { hour in
+                let count = counts[hour, default: 0]
+                BarMark(x: .value("Hour", Double(hour)), y: .value("Pickups", count))
+                    .foregroundStyle(peakHours.contains(hour) ? pickupSage : pickupSage.opacity(0.45))
+                    .accessibilityLabel(hourLabel(hour))
+                    .accessibilityValue(count.formatted())
             }
             .chartXScale(domain: -0.5...23.5)
             .chartYScale(domain: 0...max(1, highest))
