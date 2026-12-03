@@ -7,12 +7,23 @@ struct PickupReportExtension: DeviceActivityReportExtension {
     var body: some DeviceActivityReportScene {
         DailyPickupReport { DailyPickupView(counts: $0) }
         HourlyPickupReport { HourlyPickupView(counts: $0) }
+        CalendarPickupReport { CalendarPickupView(counts: $0) }
     }
 }
 
 struct DailyPickupReport: DeviceActivityReportScene {
     let context: DeviceActivityReport.Context = .pickups
     let content: ([Date: Int]) -> DailyPickupView
+
+    func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> [Date: Int] {
+        let calendar = Calendar.current
+        return await pickupCounts(in: data) { calendar.startOfDay(for: $0) }
+    }
+}
+
+struct CalendarPickupReport: DeviceActivityReportScene {
+    let context: DeviceActivityReport.Context = .pickupCalendar
+    let content: ([Date: Int]) -> CalendarPickupView
 
     func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> [Date: Int] {
         let calendar = Calendar.current
@@ -54,16 +65,13 @@ private let pickupSage = Color(red: 0.42, green: 0.68, blue: 0.52)
 struct DailyPickupView: View {
     let counts: [Date: Int]
     private let period = PickupReportingPeriod(now: .now)
-    @ScaledMetric(relativeTo: .caption) private var calendarCellHeight = 35.0
 
     private var recentDays: [Date] { period.days(count: PickupReportingPeriod.weekDays) }
-    private var calendarDays: [Date] { period.days(count: PickupReportingPeriod.monthDays) }
 
     var body: some View {
         VStack(spacing: 16) {
             todayCard
             weekCard
-            calendarCard
         }
         .frame(maxHeight: .infinity, alignment: .top)
     }
@@ -124,16 +132,45 @@ struct DailyPickupView: View {
             }
             .chartYScale(domain: 0...max(1, highest))
             .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
-            .frame(height: 130)
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    if let plotFrame = proxy.plotFrame {
+                        let plot = geometry[plotFrame]
+                        ForEach(recentDays, id: \.self) { day in
+                            if let count = counts[day],
+                               let x = proxy.position(forX: day.formatted(.dateTime.weekday(.abbreviated))),
+                               let y = proxy.position(forY: count),
+                               let baseline = proxy.position(forY: 0) {
+                                let fitsInside = baseline - y >= 17
+                                Text(count.formatted())
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.primary)
+                                    .fixedSize()
+                                    .position(x: plot.minX + x, y: plot.minY + y + (fitsInside ? 8 : -8))
+                            }
+                        }
+                    }
+                }
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+            }
+            .frame(height: 145)
             Text("Includes today so far. A blank day has no data.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
 
-    private var calendarCard: some View {
+}
+
+struct CalendarPickupView: View {
+    let counts: [Date: Int]
+    private let period = PickupReportingPeriod(now: .now)
+    @ScaledMetric(relativeTo: .caption) private var calendarCellHeight = 35.0
+
+    var body: some View {
         let calendar = period.calendar
-        let days = calendarDays
+        let days = period.days(count: PickupReportingPeriod.monthDays)
         let firstWeekday = days.first.map { calendar.component(.weekday, from: $0) } ?? calendar.firstWeekday
         let leading = (firstWeekday - calendar.firstWeekday + 7) % 7
         let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 4), count: 7)
@@ -160,6 +197,7 @@ struct DailyPickupView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func calendarCell(_ day: Date, peak: Int) -> some View {
@@ -197,10 +235,12 @@ struct HourlyPickupView: View {
     var body: some View {
         let highest = counts.values.max() ?? 0
         let peakHours = (0..<24).filter { highest > 0 && counts[$0] == highest }
+        let days = Double(PickupReportingPeriod.weekDays)
 
         PickupCard("Busiest hour") {
             if let hour = peakHours.first {
-                Text("\(hourLabel(hour)) · \(highest.formatted()) pickups")
+                let average = (Double(highest) / days).formatted(.number.precision(.fractionLength(1...2)))
+                Text("\(hourLabel(hour))–\(hourLabel((hour + 1) % 24)) · \(average) pickups/day")
                     .font(.subheadline.weight(.semibold))
                 if peakHours.count > 1 {
                     Text("\(peakHours.count) hours tied for the most pickups.")
@@ -215,13 +255,14 @@ struct HourlyPickupView: View {
 
             Chart(counts.keys.sorted(), id: \.self) { hour in
                 let count = counts[hour, default: 0]
-                BarMark(x: .value("Hour", Double(hour)), y: .value("Pickups", count))
+                let average = Double(count) / days
+                BarMark(x: .value("Hour", Double(hour)), y: .value("Average pickups", average))
                     .foregroundStyle(peakHours.contains(hour) ? pickupSage : pickupSage.opacity(0.45))
                     .accessibilityLabel(hourLabel(hour))
-                    .accessibilityValue(count.formatted())
+                    .accessibilityValue("\(average.formatted(.number.precision(.fractionLength(1...2)))) pickups per day")
             }
             .chartXScale(domain: -0.5...23.5)
-            .chartYScale(domain: 0...max(1, highest))
+            .chartYScale(domain: 0...max(1, Double(highest) / days))
             .chartXAxis {
                 AxisMarks(values: [0.0, 6.0, 12.0, 18.0]) { value in
                     AxisGridLine()
@@ -235,7 +276,7 @@ struct HourlyPickupView: View {
             }
             .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
             .frame(height: 130)
-            Text("Pickups by local hour over the last 7 days, including today so far.")
+            Text("Average reported pickups by local hour over the last 7 full days.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

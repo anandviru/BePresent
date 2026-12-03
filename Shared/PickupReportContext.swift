@@ -3,6 +3,7 @@ import SwiftUI
 
 extension DeviceActivityReport.Context {
     static let pickups = Self("BePresent Pickups")
+    static let pickupCalendar = Self("BePresent Pickup Calendar")
     static let pickupHours = Self("BePresent Pickup Hours")
 }
 
@@ -15,15 +16,18 @@ struct PickupReportingPeriod {
 
     var today: Date { calendar.startOfDay(for: now) }
 
-    var month: DateInterval? {
-        guard let start = days(count: Self.monthDays).first,
-              let end = calendar.dateInterval(of: .day, for: today)?.end else { return nil }
-        return DateInterval(start: start, end: end)
+    var month: DateInterval? { includingToday(count: Self.monthDays) }
+    var recent: DateInterval? { includingToday(count: Self.weekDays) }
+
+    var completedWeek: DateInterval? {
+        guard let start = calendar.date(byAdding: .day, value: -Self.weekDays, to: today) else { return nil }
+        return DateInterval(start: start, end: today)
     }
 
-    var week: DateInterval? {
-        guard let start = days(count: Self.weekDays).first else { return nil }
-        return DateInterval(start: start, end: now)
+    private func includingToday(count: Int) -> DateInterval? {
+        guard let start = days(count: count).first,
+              let end = calendar.dateInterval(of: .day, for: today)?.end else { return nil }
+        return DateInterval(start: start, end: end)
     }
 
     func days(count: Int) -> [Date] {
