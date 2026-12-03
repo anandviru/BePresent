@@ -42,10 +42,11 @@ Open Git Bash and paste these lines:
 ```bash
 mkdir -p ~/bepresent-signing && cd ~/bepresent-signing
 openssl genrsa -out dist.key 2048
-openssl req -new -key dist.key -out dist.csr -subj "/CN=BePresent GitHub Actions"
+MSYS_NO_PATHCONV=1 openssl req -new -key dist.key -out dist.csr -subj "/CN=BePresent GitHub Actions"
 ```
 
-This makes `dist.key` (keep it secret) and `dist.csr` in
+The `MSYS_NO_PATHCONV=1` part stops Git Bash from turning `/CN=...` into a
+Windows folder path. This makes `dist.key` (keep it secret) and `dist.csr` in
 `C:\Users\<you>\bepresent-signing`.
 
 ### 2b. Ask Apple for the certificate
