@@ -266,6 +266,75 @@ struct HistoryView: View {
     }
 }
 
+/// Private daily goals for the Today rings. Zero means no goal. Stored in the
+/// App Group so the Screen Time report extension can read them.
+struct DailyGoalsSection: View {
+    @AppStorage(DailyGoals.screenTimeMinutesKey, store: DailyGoals.store) private var screenTimeMinutes = 0
+    @AppStorage(DailyGoals.pickupsKey, store: DailyGoals.store) private var pickups = 0
+    @State private var lastScreenTimeMinutes = 180
+    @State private var lastPickups = 30
+
+    var body: some View {
+        Section {
+            Toggle("Screen time goal", isOn: Binding(
+                get: { screenTimeMinutes > 0 },
+                set: { on in
+                    if on {
+                        screenTimeMinutes = max(lastScreenTimeMinutes, 5)
+                    } else {
+                        lastScreenTimeMinutes = screenTimeMinutes
+                        screenTimeMinutes = 0
+                    }
+                }
+            ))
+            if screenTimeMinutes > 0 {
+                Picker("Hours", selection: Binding(
+                    get: { screenTimeMinutes / 60 },
+                    set: { screenTimeMinutes = max(5, $0 * 60 + screenTimeMinutes % 60) }
+                )) {
+                    ForEach(0...16, id: \.self) { Text("\($0) hr").tag($0) }
+                }
+                Picker("Minutes", selection: Binding(
+                    get: { screenTimeMinutes % 60 },
+                    set: { screenTimeMinutes = max(5, (screenTimeMinutes / 60) * 60 + $0) }
+                )) {
+                    ForEach(Array(stride(from: 0, through: 55, by: 5)), id: \.self) { Text("\($0) min").tag($0) }
+                }
+            }
+
+            Toggle("Pickups goal", isOn: Binding(
+                get: { pickups > 0 },
+                set: { on in
+                    if on {
+                        pickups = max(lastPickups, 1)
+                    } else {
+                        lastPickups = pickups
+                        pickups = 0
+                    }
+                }
+            ))
+            if pickups > 0 {
+                Stepper(value: Binding(get: { pickups }, set: { pickups = max(1, $0) }), in: 1...999) {
+                    HStack {
+                        Text("Pickups per day")
+                        Spacer()
+                        TextField("Pickups", value: Binding(get: { pickups }, set: { pickups = max(1, min(999, $0)) }),
+                                  format: .number)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                            .frame(maxWidth: 70)
+                    }
+                }
+            }
+        } header: {
+            Text("Daily goals")
+        } footer: {
+            Text("Goals stay on this iPhone. Today's rings turn amber at 80% of a goal and red once you go over it.")
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var tracker: Tracker
     @State private var confirmClear = false
@@ -273,6 +342,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            DailyGoalsSection()
             Section("Notifications") {
                 Toggle("Break reminders", isOn: Binding(
                     get: { tracker.state.alerts },

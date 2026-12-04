@@ -1,105 +1,103 @@
 import SwiftUI
 import UIKit
 
-/// Sage & Ivory palette shared by the app and the Screen Time report extension.
+/// Colors and sizes shared by the app and the Screen Time report extension.
+/// They follow the manual-break card: muted green #548C6B, and a panel of that
+/// green at 14% opacity (#0C130F over the black dark-mode page).
 enum Theme {
-    /// Warm ivory page background.
-    static let page = dynamic(light: 0xF7F5EF, dark: 0x0F1714)
-    /// White content cards.
-    static let card = dynamic(light: 0xFFFFFF, dark: 0x18221E)
-    /// Pale sage summary cards.
-    static let summary = dynamic(light: 0xE5EFE6, dark: 0x1E3128)
-    /// Near-black forest text.
-    static let text = dynamic(light: 0x172923, dark: 0xE9F0EA)
-    /// Muted forest text for captions.
-    static let secondaryText = dynamic(light: 0x5B6B64, dark: 0xA3B3AB)
-    /// Deep forest-green accent.
-    static let accent = dynamic(light: 0x215843, dark: 0x7CC29E)
-    /// Usage shading for hour tiles; applied with opacity by intensity.
-    static let sage = dynamic(light: 0x8DB894, dark: 0x5E9A72)
-    /// Neutral fill for hours that have not happened yet.
-    static let neutralTile = dynamic(light: 0xF2F0EA, dark: 0x202925)
-    /// Subtle card outline and row dividers.
-    static let hairline = dynamic(light: 0xE6E3DA, dark: 0x2A3631)
+    /// Muted green accent (#548C6B), also the tab tint and current-hour border.
+    static let accent = Color(red: 84 / 255, green: 140 / 255, blue: 107 / 255)
+    /// Rounded forest panel behind the goal rings.
+    static let panel = accent.opacity(0.14)
+    /// Page background: #000000 in dark mode.
+    static let page = Color(uiColor: .systemBackground)
+    /// Neutral tile fill for upcoming hours.
+    static let neutralTile = Color(uiColor: .secondarySystemBackground)
+    /// Thin ring track when no threshold applies.
+    static let track = Color(uiColor: .systemGray4)
+    /// 80% through 100% of a goal.
+    static let amber = Color(red: 1, green: 179 / 255, blue: 64 / 255)
+    /// Over a goal.
+    static let red = Color(red: 1, green: 90 / 255, blue: 95 / 255)
 
-    static let pagePadding: CGFloat = 16
-    static let cardRadius: CGFloat = 20
-
-    private static func dynamic(light: UInt32, dark: UInt32) -> Color {
-        Color(UIColor { traits in
-            UIColor(hex: traits.userInterfaceStyle == .dark ? dark : light)
-        })
-    }
+    static let pagePadding: CGFloat = 20
+    static let panelRadius: CGFloat = 28
+    static let panelPadding: CGFloat = 24
 }
 
-private extension UIColor {
-    convenience init(hex: UInt32) {
-        self.init(
-            red: CGFloat((hex >> 16) & 0xFF) / 255,
-            green: CGFloat((hex >> 8) & 0xFF) / 255,
-            blue: CGFloat(hex & 0xFF) / 255,
-            alpha: 1
-        )
-    }
+/// The two private daily goals, stored in the App Group so the Screen Time
+/// report extension can read them. Zero means no goal.
+enum DailyGoals {
+    static let appGroup = "group.com.anandviru.bepresent"
+    static let screenTimeMinutesKey = "goals.screenTimeMinutes"
+    static let pickupsKey = "goals.pickups"
+
+    static var store: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
+
+    static var screenTimeMinutes: Int { store.integer(forKey: screenTimeMinutesKey) }
+    static var pickups: Int { store.integer(forKey: pickupsKey) }
 }
 
-/// Monk mark beside the serif "Be Present" wordmark.
-struct BrandHeader: View {
-    @ScaledMetric(relativeTo: .largeTitle) private var markSize = 52.0
+/// How a ring looks for an actual total against an optional goal.
+struct GoalRingState: Equatable {
+    enum Level: Equatable {
+        /// No positive goal: neutral ring, no threshold colors.
+        case noGoal
+        /// Under 80% of the goal used.
+        case under
+        /// 80% through 100% used.
+        case near
+        /// More than 100% used.
+        case over
+    }
 
-    var body: some View {
-        HStack(spacing: 12) {
-            Image("MonkMark")
-                .resizable()
-                .interpolation(.high)
-                .frame(width: markSize, height: markSize)
-                .clipShape(RoundedRectangle(cornerRadius: markSize * 0.23, style: .continuous))
-                .accessibilityHidden(true)
-            Text("Be Present")
-                .font(.system(.largeTitle, design: .serif, weight: .bold))
-                .foregroundStyle(Theme.accent)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .accessibilityAddTraits(.isHeader)
+    let level: Level
+    /// Share of the daily allowance left, 0...1. Drives the colored arc.
+    let remainingFraction: Double
+    /// True at exactly 100% used, when the arc has no length.
+    let atLimit: Bool
+
+    init(actual: Double, goal: Double?) {
+        guard let goal, goal > 0 else {
+            level = .noGoal
+            remainingFraction = 0
+            atLimit = false
+            return
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// White rounded content card used on the Today page.
-struct ContentCard<Content: View>: View {
-    let content: Content
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            content
+        // Compare the raw values (5·actual vs 4·goal) so 80% is exact.
+        if actual > goal {
+            level = .over
+        } else if actual * 5 >= goal * 4 {
+            level = .near
+        } else {
+            level = .under
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 1)
+        atLimit = actual == goal
+        remainingFraction = min(1, max(0, 1 - actual / goal))
+    }
+
+    var arcColor: Color {
+        switch level {
+        case .noGoal, .under: return Theme.accent
+        case .near: return Theme.amber
+        case .over: return Theme.red
         }
     }
-}
 
-/// Card title in the page's serif style.
-struct CardTitle: View {
-    let text: LocalizedStringKey
-
-    init(_ text: LocalizedStringKey) {
-        self.text = text
+    var trackColor: Color {
+        switch level {
+        case .over: return Theme.red
+        case .near where atLimit: return Theme.amber
+        default: return Theme.track
+        }
     }
 
-    var body: some View {
-        Text(text)
-            .font(.system(.title2, design: .serif, weight: .bold))
-            .foregroundStyle(Theme.text)
-            .accessibilityAddTraits(.isHeader)
+    var spokenStatus: String {
+        switch level {
+        case .noGoal: return "no daily goal set"
+        case .under: return "under daily goal"
+        case .near: return atLimit ? "at daily goal" : "near daily goal"
+        case .over: return "over daily goal"
+        }
     }
 }

@@ -2,9 +2,8 @@ import SwiftUI
 import UIKit
 import XCTest
 
-/// Checks the Today page's hour states and renders snapshots of it with sample
-/// data. Real Screen Time data needs a physical iPhone; these use made-up
-/// numbers to check layout and the 2:35 pm acceptance case.
+/// Checks the Today page's goal rings and hour states, and renders snapshots
+/// of it with sample data. Real Screen Time data needs a physical iPhone.
 @MainActor
 final class TodayPageTests: XCTestCase {
     private let calendar = Calendar.current
@@ -14,21 +13,69 @@ final class TodayPageTests: XCTestCase {
         calendar.date(byAdding: .minute, value: hour * 60 + minute, to: dayStart)!
     }
 
-    private func sampleUsage(now: Date, zeroAt: Set<Int> = [13]) -> TodayUsage {
-        let minutes = [4, 0, 0, 0, 0, 2, 8, 15, 23, 27, 34, 30, 29, 22, 18]
+    /// Mirrors the reference: 2h 10m by 2:35 pm, with 1 pm a confirmed zero.
+    private func sampleUsage(now: Date, screenGoal: Int? = 180, pickupGoal: Int? = 30, pickups: Int = 24) -> TodayUsage {
+        let minutes = [0, 0, 0, 0, 0, 0, 4, 8, 16, 10, 21, 17, 20, 0, 18]
         var hours: [Int: TimeInterval] = [:]
-        let currentHour = calendar.component(.hour, from: now)
-        for hour in 0...currentHour where hour < minutes.count {
+        for hour in 0...calendar.component(.hour, from: now) where hour < minutes.count {
             hours[hour] = Double(minutes[hour] * 60)
         }
-        for hour in zeroAt { hours[hour] = nil }  // Missing segment, updated past it.
-        let apps = [("ChatGPT", 84), ("Chrome", 43), ("Vikatan", 42), ("Chess", 38), ("BePresent", 18)]
-            .enumerated()
-            .map { index, app in
-                AppUsage(id: .name(app.0), name: app.0, order: index, duration: Double(app.1 * 60))
-            }
-        return TodayUsage(dayStart: dayStart, hours: hours, pickups: 42, lastUpdated: now, topApps: apps)
+        hours[13] = nil  // Missing segment, but Screen Time updated past it.
+        hours[12] = 20 * 60 + 16 * 60  // keep the total at 2h 10m
+        return TodayUsage(dayStart: dayStart, hours: hours, pickups: pickups, lastUpdated: now,
+                          screenTimeGoal: screenGoal.map { TimeInterval($0 * 60) },
+                          pickupGoal: pickupGoal)
     }
+
+    // MARK: Rings
+
+    func testScreenTimeRing() {
+        let goal = TimeInterval(3 * 3600)
+        let used = GoalRingState(actual: TimeInterval(2 * 3600 + 10 * 60), goal: goal)
+        XCTAssertEqual(used.level, .under)
+        XCTAssertEqual(used.remainingFraction, 1 - 130.0 / 180.0, accuracy: 0.0001)  // about 28%
+        XCTAssertEqual(compactDuration(TimeInterval(2 * 3600 + 10 * 60)), "2h 10m")
+        XCTAssertEqual(compactDuration(45 * 60), "45m")
+
+        XCTAssertEqual(GoalRingState(actual: TimeInterval(2 * 3600 + 23 * 60 + 59), goal: goal).level, .under)
+        XCTAssertEqual(GoalRingState(actual: TimeInterval(2 * 3600 + 24 * 60), goal: goal).level, .near)
+
+        let limit = GoalRingState(actual: goal, goal: goal)
+        XCTAssertEqual(limit.level, .near)
+        XCTAssertTrue(limit.atLimit)
+        XCTAssertEqual(limit.remainingFraction, 0)
+        XCTAssertEqual(limit.trackColor, Theme.amber)
+
+        let over = GoalRingState(actual: goal + 1, goal: goal)
+        XCTAssertEqual(over.level, .over)
+        XCTAssertEqual(over.remainingFraction, 0)
+        XCTAssertEqual(over.trackColor, Theme.red)
+    }
+
+    func testPickupRing() {
+        XCTAssertEqual(GoalRingState(actual: 23, goal: 30).level, .under)
+        XCTAssertEqual(GoalRingState(actual: 24, goal: 30).level, .near)
+        XCTAssertEqual(GoalRingState(actual: 30, goal: 30).level, .near)
+        XCTAssertTrue(GoalRingState(actual: 30, goal: 30).atLimit)
+        XCTAssertEqual(GoalRingState(actual: 31, goal: 30).level, .over)
+        XCTAssertEqual(GoalRingState(actual: 31, goal: 30).spokenStatus, "over daily goal")
+        XCTAssertEqual(GoalRingState(actual: 0, goal: 30).remainingFraction, 1, "Full at zero usage")
+    }
+
+    func testClearedGoalIsNeutral() {
+        let state = GoalRingState(actual: 50, goal: nil)
+        XCTAssertEqual(state.level, .noGoal)
+        XCTAssertEqual(state.trackColor, Theme.track)
+        XCTAssertEqual(GoalRingState(actual: 50, goal: 0).level, .noGoal)
+    }
+
+    func testRingsAreIndependent() {
+        let usage = sampleUsage(now: time(14, 35), pickups: 31)
+        XCTAssertEqual(GoalRingState(actual: Double(usage.pickups!), goal: Double(usage.pickupGoal!)).level, .over)
+        XCTAssertEqual(GoalRingState(actual: usage.total, goal: usage.screenTimeGoal).level, .under)
+    }
+
+    // MARK: Hours
 
     func testAcceptanceAt235pm() {
         let now = time(14, 35)
@@ -49,8 +96,7 @@ final class TodayPageTests: XCTestCase {
     }
 
     func testBorderMovesAt3pm() {
-        let usage = sampleUsage(now: time(14, 35))
-        let clock = HourClock(now: time(15, 0), usage: usage)
+        let clock = HourClock(now: time(15, 0), usage: sampleUsage(now: time(14, 35)))
         XCTAssertEqual(clock.phase(of: 14), .completed)
         XCTAssertEqual(clock.phase(of: 15), .current)
         XCTAssertEqual(clock.phase(of: 16), .future)
@@ -58,11 +104,10 @@ final class TodayPageTests: XCTestCase {
 
     func testNoZeroWithoutData() {
         let now = time(14, 35)
-        var usage = sampleUsage(now: now)
-        usage = TodayUsage(dayStart: usage.dayStart, hours: usage.hours, pickups: usage.pickups,
-                           lastUpdated: time(12, 10), topApps: usage.topApps)
-        let clock = HourClock(now: now, usage: usage)
-        XCTAssertNil(clock.duration(of: 13), "Hour after Screen Time's last update has no data yet")
+        let sample = sampleUsage(now: now)
+        let usage = TodayUsage(dayStart: sample.dayStart, hours: sample.hours, pickups: sample.pickups,
+                               lastUpdated: time(12, 10))
+        XCTAssertNil(HourClock(now: now, usage: usage).duration(of: 13), "Hour after Screen Time's last update has no data yet")
     }
 
     func testHourLabels() {
@@ -70,21 +115,25 @@ final class TodayPageTests: XCTestCase {
         XCTAssertEqual(hourText(9, uppercase: false), "9 am")
         XCTAssertEqual(hourText(12, uppercase: false), "12 pm")
         XCTAssertEqual(hourText(14, uppercase: true), "2 PM")
-        XCTAssertEqual(usageDuration(6 * 3600 + 39 * 60), "6 hr 39 min")
     }
+
+    // MARK: Snapshots
 
     func testSnapshots() throws {
         let now = time(14, 35)
-        let usage = sampleUsage(now: now)
-        // iPhone SE / mini width (compact), default and large text, light and dark.
-        try snapshot("compact-default-light", usage: usage, now: now, width: 375, size: .large, scheme: .light)
-        try snapshot("compact-default-dark", usage: usage, now: now, width: 375, size: .large, scheme: .dark)
-        try snapshot("compact-xxxl-light", usage: usage, now: now, width: 375, size: .xxxLarge, scheme: .light)
-        try snapshot("compact-ax3-light", usage: usage, now: now, width: 375, size: .accessibility3, scheme: .light)
-        try snapshot("compact-2pm-selected", usage: usage, now: now, width: 375, size: .large, scheme: .light, selection: 14)
-        try snapshot("compact-9am-selected", usage: usage, now: now, width: 375, size: .large, scheme: .light, selection: 9)
-        try snapshot("compact-future-selected", usage: usage, now: now, width: 375, size: .large, scheme: .light, selection: 17)
-        try snapshot("pro-max-default-light", usage: usage, now: now, width: 430, size: .large, scheme: .light)
+        let base = sampleUsage(now: now)
+        XCTAssertEqual(compactDuration(base.total), "2h 10m")
+        try snapshot("compact-dark", usage: base, now: now, width: 375, size: .large, scheme: .dark)
+        try snapshot("compact-light", usage: base, now: now, width: 375, size: .large, scheme: .light)
+        try snapshot("compact-xxxl-dark", usage: base, now: now, width: 375, size: .xxxLarge, scheme: .dark)
+        try snapshot("compact-ax3-dark", usage: base, now: now, width: 375, size: .accessibility3, scheme: .dark)
+        try snapshot("compact-9am-selected-dark", usage: base, now: now, width: 375, size: .large, scheme: .dark, selection: 9)
+        try snapshot("over-and-at-limit-dark",
+                     usage: sampleUsage(now: now, screenGoal: 130, pickupGoal: 20, pickups: 24),
+                     now: now, width: 375, size: .large, scheme: .dark)
+        try snapshot("no-goals-dark", usage: sampleUsage(now: now, screenGoal: nil, pickupGoal: nil),
+                     now: now, width: 375, size: .large, scheme: .dark)
+        try snapshot("pro-max-dark", usage: base, now: now, width: 430, size: .large, scheme: .dark)
     }
 
     private func snapshot(_ name: String, usage: TodayUsage, now: Date, width: CGFloat,
@@ -102,8 +151,8 @@ final class TodayPageTests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         if let directory = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"], !directory.isEmpty {
-            let url = URL(fileURLWithPath: directory).appendingPathComponent("\(name).png")
             try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            let url = URL(fileURLWithPath: directory).appendingPathComponent("\(name).png")
             try XCTUnwrap(image.pngData()).write(to: url)
         }
     }

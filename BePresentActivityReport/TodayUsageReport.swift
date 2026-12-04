@@ -1,6 +1,4 @@
 import DeviceActivity
-import FamilyControls
-import ManagedSettings
 import SwiftUI
 
 struct TodayUsageReport: DeviceActivityReportScene {
@@ -12,7 +10,6 @@ struct TodayUsageReport: DeviceActivityReportScene {
         let calendar = Calendar.current
         let dayStart = calendar.startOfDay(for: now)
         var hours: [Int: TimeInterval] = [:]
-        var apps: [AppUsage.ID: AppUsage] = [:]
         var pickupCount: Int?
         var lastUpdated: Date?
 
@@ -23,38 +20,35 @@ struct TodayUsageReport: DeviceActivityReportScene {
                 guard start >= dayStart, start <= now else { continue }
                 let hour = calendar.component(.hour, from: start)
                 hours[hour, default: 0] += segment.totalActivityDuration
-
-                // Same pickup calculation as the Pickups tab (see `pickups(in:)`):
-                // pickups without app activity plus each app's pickups.
-                var segmentPickups = segment.totalPickupsWithoutApplicationActivity
-                for await category in segment.categories {
-                    for await activity in category.applications {
-                        segmentPickups += activity.numberOfPickups
-                        guard activity.totalActivityDuration > 0,
-                              let id = AppUsage.ID(application: activity.application) else { continue }
-                        let app = activity.application
-                        let order = apps.count
-                        apps[id, default: AppUsage(id: id, name: app.localizedDisplayName, order: order)]
-                            .duration += activity.totalActivityDuration
-                    }
-                }
-                pickupCount = (pickupCount ?? 0) + segmentPickups
+                // Same pickup calculation as the Pickups tab.
+                pickupCount = (pickupCount ?? 0) + (await pickups(in: segment))
             }
         }
 
-        let topApps = apps.values.sorted {
-            if $0.duration == $1.duration { return $0.order < $1.order }
-            return $0.duration > $1.duration
-        }.prefix(5)
-
+        let goals = DailyGoals.store
+        let screenGoal = goals.integer(forKey: DailyGoals.screenTimeMinutesKey)
+        let pickupGoal = goals.integer(forKey: DailyGoals.pickupsKey)
         return TodayUsage(
             dayStart: dayStart,
             hours: hours,
             pickups: pickupCount,
             lastUpdated: lastUpdated,
-            topApps: Array(topApps)
+            screenTimeGoal: screenGoal > 0 ? TimeInterval(screenGoal * 60) : nil,
+            pickupGoal: pickupGoal > 0 ? pickupGoal : nil
         )
     }
+}
+
+/// Pickups in one Screen Time segment. The Pickups tab and the Today page both
+/// count with this so their numbers agree.
+func pickups(in segment: DeviceActivityData.ActivitySegment) async -> Int {
+    var count = segment.totalPickupsWithoutApplicationActivity
+    for await category in segment.categories {
+        for await application in category.applications {
+            count += application.numberOfPickups
+        }
+    }
+    return count
 }
 
 struct TodayUsage {
@@ -65,35 +59,12 @@ struct TodayUsage {
     let pickups: Int?
     /// When Screen Time last updated this device's data.
     let lastUpdated: Date?
-    let topApps: [AppUsage]
+    /// Daily goals from Settings; nil when unset.
+    var screenTimeGoal: TimeInterval?
+    var pickupGoal: Int?
 
     var hasData: Bool { !hours.isEmpty }
     var total: TimeInterval { hours.values.reduce(0, +) }
-}
-
-struct AppUsage: Identifiable {
-    enum ID: Hashable {
-        case token(ApplicationToken)
-        case bundleIdentifier(String)
-        case name(String)
-
-        init?(application: Application) {
-            if let token = application.token {
-                self = .token(token)
-            } else if let identifier = application.bundleIdentifier, !identifier.isEmpty {
-                self = .bundleIdentifier(identifier)
-            } else if let name = application.localizedDisplayName, !name.isEmpty {
-                self = .name(name)
-            } else {
-                return nil
-            }
-        }
-    }
-
-    let id: ID
-    let name: String?
-    let order: Int
-    var duration: TimeInterval = 0
 }
 
 // MARK: - Hour states
@@ -155,7 +126,6 @@ struct TodayPageContent: View {
     let usage: TodayUsage
     /// Pins the clock for snapshots and tests; nil follows the device clock.
     var fixedNow: Date?
-    var initialSelection: Int?
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedHour: Int?
@@ -163,86 +133,47 @@ struct TodayPageContent: View {
     init(usage: TodayUsage, fixedNow: Date? = nil, initialSelection: Int? = nil) {
         self.usage = usage
         self.fixedNow = fixedNow
-        self.initialSelection = initialSelection
         _selectedHour = State(initialValue: initialSelection)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            BrandHeader()
-                .padding(.top, 4)
-            summary
-            appsCard
+        VStack(alignment: .leading, spacing: 28) {
+            ringsPanel
             TimelineView(.everyMinute) { timeline in
-                hourlyCard(clock: HourClock(now: fixedNow ?? timeline.date, usage: usage))
+                hourlySection(clock: HourClock(now: fixedNow ?? timeline.date, usage: usage))
             }
         }
         .padding(.horizontal, Theme.pagePadding)
-        .padding(.top, 8)
+        .padding(.top, 16)
         // Room for the last grid row and its detail above the tab bar.
-        .padding(.bottom, 32)
-        .foregroundStyle(Theme.text)
+        .padding(.bottom, 40)
     }
 
-    // MARK: Daily summary
+    // MARK: Goal rings
 
-    private var summary: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if typeSize >= .xxxLarge {
-                VStack(spacing: 10) {
-                    screenTimeCard
-                    pickupsCard
-                }
-            } else {
-                SplitRow(leadingFraction: 0.6, spacing: 10) {
-                    screenTimeCard
-                    pickupsCard
-                }
-            }
-            Text("Reported by Screen Time for this iPhone")
-                .font(.footnote)
-                .foregroundStyle(Theme.secondaryText)
-                .padding(.horizontal, 4)
-        }
-    }
-
-    private var screenTimeCard: some View {
-        SummaryCard(
-            label: "Screen time today",
-            value: usage.hasData ? usageDuration(usage.total) : nil
+    private var ringsPanel: some View {
+        let screenTime = GoalRing(
+            value: usage.hasData ? compactDuration(usage.total) : nil,
+            label: "Screen time",
+            state: GoalRingState(actual: usage.total, goal: usage.screenTimeGoal),
+            spokenValue: usage.hasData ? usageDuration(usage.total) + " today" : nil
         )
-    }
-
-    private var pickupsCard: some View {
-        SummaryCard(
-            label: "Pickups today",
-            value: usage.pickups.map { $0.formatted() }
+        let pickups = GoalRing(
+            value: usage.pickups.map { $0.formatted() },
+            label: "Pickups",
+            state: GoalRingState(actual: Double(usage.pickups ?? 0), goal: usage.pickupGoal.map(Double.init)),
+            spokenValue: usage.pickups.map { "\($0.formatted()) today" }
         )
-    }
-
-    // MARK: Top apps
-
-    private var appsCard: some View {
-        ContentCard {
-            CardTitle("Top apps today")
-            if usage.topApps.isEmpty {
-                Text("No app usage reported yet")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondaryText)
+        return Group {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 28) { screenTime; pickups }
             } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(usage.topApps.enumerated()), id: \.element.id) { index, app in
-                        if index > 0 {
-                            Rectangle()
-                                .fill(Theme.hairline)
-                                .frame(height: 1)
-                                .padding(.leading, AppRow.textInset)
-                        }
-                        AppRow(app: app, duration: usageDuration(app.duration))
-                    }
-                }
+                HStack(alignment: .top, spacing: 24) { screenTime; pickups }
             }
         }
+        .frame(maxWidth: .infinity)
+        .padding(Theme.panelPadding)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous))
     }
 
     // MARK: Usage by hour
@@ -256,20 +187,22 @@ struct TodayPageContent: View {
         }
     }
 
-    private func hourlyCard(clock: HourClock) -> some View {
-        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6), count: columnCount)
-        let peak = max(1, (0..<24).compactMap { clock.phase(of: $0) == .future ? nil : clock.duration(of: $0) }.max() ?? 0)
+    private func hourlySection(clock: HourClock) -> some View {
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: columnCount)
+        let peak = (0..<24).compactMap { clock.phase(of: $0) == .future ? nil : clock.duration(of: $0) }.max() ?? 0
         let currentHour = (0..<24).first { clock.phase(of: $0) == .current }
 
-        return ContentCard {
-            VStack(alignment: .leading, spacing: 2) {
-                CardTitle("Usage by hour")
-                Text("Minutes of phone use each hour.")
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Usage by hour")
+                    .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text("Minutes of phone use each hour")
                     .font(.subheadline)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            LazyVGrid(columns: columns, spacing: 6) {
+            LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(0..<24, id: \.self) { hour in
                     let phase = clock.phase(of: hour)
                     Button {
@@ -288,11 +221,10 @@ struct TodayPageContent: View {
             }
             if let hour = selectedHour ?? currentHour {
                 Text(detail(for: hour, clock: clock))
-                    .font(.subheadline.weight(.medium).monospacedDigit())
-                    .foregroundStyle(Theme.secondaryText)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
-                    .accessibilityAddTraits(.updatesFrequently)
+                    .padding(.top, 4)
             }
         }
     }
@@ -311,142 +243,46 @@ struct TodayPageContent: View {
 
 // MARK: - Pieces
 
-/// Places two views side by side, giving the first `leadingFraction` of the
-/// width after the gap, and makes both as tall as the taller one.
-struct SplitRow: Layout {
-    var leadingFraction: CGFloat
-    var spacing: CGFloat
-
-    private func widths(for total: CGFloat) -> (CGFloat, CGFloat) {
-        let available = max(0, total - spacing)
-        let leading = (available * leadingFraction).rounded()
-        return (leading, available - leading)
-    }
-
-    private func height(for subviews: Subviews, width: CGFloat) -> CGFloat {
-        let (leading, trailing) = widths(for: width)
-        let proposals = [leading, trailing]
-        return zip(subviews, proposals).map { view, w in
-            view.sizeThatFits(ProposedViewSize(width: w, height: nil)).height
-        }.max() ?? 0
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 360
-        return CGSize(width: width, height: height(for: subviews, width: width))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (leading, trailing) = widths(for: bounds.width)
-        let height = bounds.height
-        var x = bounds.minX
-        for (view, width) in zip(subviews, [leading, trailing]) {
-            view.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: height))
-            x += width + spacing
-        }
-    }
-}
-
-struct SummaryCard: View {
-    let label: LocalizedStringKey
+/// A thin ring: the center shows the actual total, the arc shows the share of
+/// the daily allowance left, starting at 12 o'clock.
+struct GoalRing: View {
     let value: String?
+    let label: LocalizedStringKey
+    let state: GoalRingState
+    let spokenValue: String?
+
+    private let lineWidth: CGFloat = 2
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label)
-                .font(.system(.subheadline, design: .serif, weight: .semibold))
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-            if let value {
-                Text(value)
-                    .font(.system(.title, design: .serif, weight: .bold).monospacedDigit())
-                    .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-            } else {
-                Text("No Screen Time data yet")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 14)
-        .background(Theme.summary, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-        .accessibilityElement(children: .combine)
-    }
-}
-
-struct AppRow: View {
-    static let iconSize: CGFloat = 28
-    static let spacing: CGFloat = 12
-    static var textInset: CGFloat { iconSize + spacing }
-
-    let app: AppUsage
-    let duration: String
-
-    @ScaledMetric(relativeTo: .body) private var minHeight = 36.0
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        HStack(alignment: .center, spacing: Self.spacing) {
-            icon
-                .frame(width: Self.iconSize, height: Self.iconSize)
-            if typeSize.isAccessibilitySize {
-                // Too wide for one line: put the duration under the name.
-                VStack(alignment: .leading, spacing: 2) {
-                    name
-                        .font(.body)
-                        .lineLimit(2)
-                    Text(duration)
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(Theme.secondaryText)
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .stroke(state.trackColor, lineWidth: lineWidth)
+                if state.level != .noGoal && state.remainingFraction > 0 {
+                    Circle()
+                        .trim(from: 0, to: state.remainingFraction)
+                        .stroke(state.arcColor, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                name
-                    .font(.body)
+                Text(value ?? "–")
+                    .font(.system(size: 40, weight: .light))
+                    .monospacedDigit()
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(duration)
-                    .font(.body.monospacedDigit())
-                    .lineLimit(1)
-                    .layoutPriority(1)
+                    .minimumScaleFactor(0.4)
+                    .foregroundStyle(value == nil ? .secondary : .primary)
+                    .padding(.horizontal, 16)
             }
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 220)
+            Text(label)
+                .font(.title3)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundStyle(Theme.text)
-        .frame(minHeight: minHeight)
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private var icon: some View {
-        switch app.id {
-        case let .token(token):
-            Label(token)
-                .labelStyle(.iconOnly)
-                .font(.system(size: Self.iconSize))
-        case .bundleIdentifier, .name:
-            Image(systemName: "app.fill")
-                .resizable()
-                .foregroundStyle(Theme.sage)
-        }
-    }
-
-    @ViewBuilder
-    private var name: some View {
-        switch app.id {
-        case let .token(token):
-            Label(token).labelStyle(.titleOnly)
-        case let .bundleIdentifier(identifier):
-            Text(app.name ?? identifier)
-        case let .name(name):
-            Text(name)
-        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(spokenValue.map { "\($0), \(state.spokenStatus)" } ?? "No Screen Time data yet")
     }
 }
 
@@ -457,29 +293,35 @@ struct HourTile: View {
     let peak: TimeInterval
     let isSelected: Bool
 
-    private let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    private let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
 
     var body: some View {
-        VStack(spacing: 1) {
+        VStack(spacing: 4) {
             Text(hourText(hour, uppercase: false))
-                .font(.footnote.weight(.semibold))
+                .font(.callout)
+                .foregroundStyle(.primary)
             // The second line always takes up space, even when it is blank.
             Text(minutesText ?? " ")
-                .font(.caption2.monospacedDigit())
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(.secondary)
                 .opacity(minutesText == nil ? 0 : 1)
         }
         .lineLimit(1)
         .minimumScaleFactor(0.7)
-        .foregroundStyle(phase == .future ? Theme.secondaryText : Theme.text)
         .padding(3)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .aspectRatio(1, contentMode: .fit)
-        .background(fill, in: shape)
+        .background {
+            ZStack {
+                shape.fill(Theme.neutralTile)
+                shape.fill(Theme.accent.opacity(shading))
+            }
+        }
         .overlay {
             if phase == .current {
-                shape.strokeBorder(Theme.accent, lineWidth: 2.5)
+                shape.strokeBorder(Theme.accent, lineWidth: 2)
             } else if isSelected {
-                shape.strokeBorder(Theme.accent.opacity(0.35), lineWidth: 1.5)
+                shape.strokeBorder(Color.secondary.opacity(0.6), lineWidth: 1)
             }
         }
         .contentShape(shape)
@@ -495,11 +337,12 @@ struct HourTile: View {
         return usageMinutes(duration)
     }
 
-    private var fill: Color {
-        guard phase != .future, let duration else { return Theme.neutralTile }
+    /// Subtle dark-green shading by usage; none for upcoming or unknown hours.
+    private var shading: Double {
+        guard phase != .future, let duration, duration > 0 else { return 0 }
         // Relative to the busiest hour, but a quiet day never looks heavy.
-        let intensity = min(1, max(0, duration / max(peak, 1_800)))
-        return Theme.sage.opacity(0.18 + 0.62 * intensity)
+        let intensity = min(1, duration / max(peak, 1_800))
+        return 0.12 + 0.33 * intensity
     }
 
     private var spokenValue: String {
@@ -526,6 +369,14 @@ func hourText(_ hour: Int, uppercase: Bool) -> String {
 func usageMinutes(_ duration: TimeInterval) -> String {
     if duration > 0 && duration < 60 { return "<1 min" }
     return "\(Int(duration / 60)) min"
+}
+
+/// "2h 10m", "45m", "<1m".
+func compactDuration(_ duration: TimeInterval) -> String {
+    if duration > 0 && duration < 60 { return "<1m" }
+    let minutes = Int(duration / 60)
+    if minutes < 60 { return "\(minutes)m" }
+    return "\(minutes / 60)h \(minutes % 60)m"
 }
 
 func usageDuration(_ duration: TimeInterval) -> String {
