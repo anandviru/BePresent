@@ -2,19 +2,21 @@ import SwiftUI
 import UIKit
 
 /// Colors and sizes shared by the app and the Screen Time report extension.
-/// They follow the manual-break card: muted green #548C6B, and a panel of that
-/// green at 14% opacity (#0C130F over the black dark-mode page).
+/// The app is always black and green, whatever the phone's appearance: muted
+/// green #548C6B, and a panel of that green at 14% over black (#0C130F).
 enum Theme {
+    /// The one appearance the app uses, set at the app root and on every report.
+    static let colorScheme = ColorScheme.dark
     /// Muted green accent (#548C6B), also the tab tint and current-hour border.
     static let accent = Color(red: 84 / 255, green: 140 / 255, blue: 107 / 255)
     /// Rounded forest panel behind the goal rings.
     static let panel = accent.opacity(0.14)
-    /// Page background: #000000 in dark mode.
-    static let page = Color(uiColor: .systemBackground)
-    /// Neutral tile fill for upcoming hours.
-    static let neutralTile = Color(uiColor: .secondarySystemBackground)
-    /// Thin ring track when no threshold applies.
-    static let track = Color(uiColor: .systemGray4)
+    /// Page background, #000000.
+    static let page = Color.black
+    /// Neutral dark tile fill (#1C1C1E) for empty and upcoming tiles.
+    static let neutralTile = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
+    /// Thin ring track when no threshold applies (#3A3A3C).
+    static let track = Color(red: 58 / 255, green: 58 / 255, blue: 60 / 255)
     /// 80% through 100% of a goal.
     static let amber = Color(red: 1, green: 179 / 255, blue: 64 / 255)
     /// Over a goal.
@@ -99,5 +101,13 @@ struct GoalRingState: Equatable {
         case .near: return atLimit ? "at daily goal" : "near daily goal"
         case .over: return "over daily goal"
         }
+    }
+}
+
+extension View {
+    /// Locks a screen or report to the app's black-and-green appearance.
+    func bePresentAppearance() -> some View {
+        environment(\.colorScheme, Theme.colorScheme)
+            .preferredColorScheme(Theme.colorScheme)
     }
 }

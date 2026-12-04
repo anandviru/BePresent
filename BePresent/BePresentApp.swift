@@ -211,6 +211,9 @@ struct RootView: View {
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .tint(Theme.accent)
+        // Black and green whatever the phone's Light/Dark setting; sheets and
+        // the tab bar follow this too.
+        .bePresentAppearance()
     }
 }
 

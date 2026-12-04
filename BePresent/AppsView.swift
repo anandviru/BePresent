@@ -57,62 +57,40 @@ struct AppsView: View {
                 .accessibilityAddTraits(.isHeader)
                 .padding(.top, 12)
 
-            HStack(spacing: 20) {
-                Button {
+            // Weekly only: the chevrons move one Monday-to-Sunday week.
+            HStack(spacing: 12) {
+                chevron("chevron.left", label: "Previous week") {
                     period = period.shifted(by: -1)
-                } label: {
-                    Image(systemName: "chevron.left")
                 }
-                .accessibilityLabel("Previous \(unitName)")
 
                 Text(period.label())
                     .font(.system(size: 17, weight: .semibold).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .frame(minWidth: 180)
+                    .frame(maxWidth: .infinity)
 
-                Button {
+                chevron("chevron.right", label: "Next week", enabled: period.canGoForward()) {
                     period = period.shifted(by: 1)
-                } label: {
-                    Image(systemName: "chevron.right")
                 }
-                .disabled(!period.canGoForward())
-                .accessibilityLabel("Next \(unitName)")
-            }
-            .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(.primary)
-            .tint(.primary)
-
-            HStack(spacing: 24) {
-                ForEach(UsagePeriodKind.allCases) { kind in
-                    Button {
-                        period = period.switched(to: kind)
-                    } label: {
-                        VStack(spacing: 6) {
-                            Text(kind.title)
-                                .font(.system(size: 17))
-                                .foregroundStyle(kind == period.kind ? Color.primary : Color.secondary)
-                            Capsule()
-                                .fill(kind == period.kind ? Theme.accent : .clear)
-                                .frame(width: 52, height: 3)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(kind == period.kind ? [.isSelected] : [])
-                }
-                Spacer(minLength: 0)
             }
             .padding(.horizontal, Theme.pagePadding)
         }
-        .padding(.bottom, 10)
+        .padding(.bottom, 12)
     }
 
-    private var unitName: String {
-        switch period.kind {
-        case .week: return "week"
-        case .month: return "month"
-        case .year: return "year"
+    private func chevron(_ symbol: String, label: String, enabled: Bool = true,
+                         action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: 44, height: 36)
+                .background(Theme.neutralTile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .opacity(enabled ? 1 : 0.35)
+        .disabled(!enabled)
+        .accessibilityLabel(label)
     }
 
     private struct ReportKey: Hashable {

@@ -14,8 +14,8 @@ struct TodayView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.page.ignoresSafeArea())
-        .navigationTitle("BePresent")
-        .navigationBarTitleDisplayMode(.inline)
+        // No title: the summary card sits right below the top safe area.
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
 

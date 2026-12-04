@@ -10,8 +10,6 @@ struct PickupReportExtension: DeviceActivityReportExtension {
         CalendarPickupReport { CalendarPickupView(counts: $0) }
         TodayUsageReport { TodayPageView(usage: $0) }
         AppsUsageReport(kind: .week) { AppsGridView(content: $0) }
-        AppsUsageReport(kind: .month) { AppsGridView(content: $0) }
-        AppsUsageReport(kind: .year) { AppsGridView(content: $0) }
     }
 }
 
@@ -72,6 +70,7 @@ struct DailyPickupView: View {
             weekCard
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .bePresentAppearance()
     }
 
     private var todayCard: some View {
@@ -196,6 +195,7 @@ struct CalendarPickupView: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .bePresentAppearance()
     }
 
     private func calendarCell(_ day: Date, peak: Int) -> some View {
@@ -256,6 +256,7 @@ struct HourlyPickupView: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .bePresentAppearance()
     }
 
     private func hourLabel(_ hour: Int) -> String {
@@ -282,6 +283,6 @@ struct ScreenTimeCard<Content: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20))
     }
 }

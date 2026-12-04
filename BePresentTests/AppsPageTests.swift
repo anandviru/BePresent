@@ -175,7 +175,8 @@ final class AppsPageTests: XCTestCase {
         try snapshot("apps-week-dark", table: weekTable, width: 390, size: .large, scheme: .dark)
         try snapshot("apps-week-compact-dark", table: weekTable, width: 375, size: .large, scheme: .dark)
         try snapshot("apps-week-xxxl-dark", table: weekTable, width: 390, size: .xxxLarge, scheme: .dark)
-        try snapshot("apps-week-light", table: weekTable, width: 390, size: .large, scheme: .light)
+        // The phone in Light appearance: still black and green.
+        try snapshot("apps-week-light-locked", table: weekTable, width: 390, size: .large, scheme: .light)
 
         let thisWeek = UsagePeriod.containing(date(2026, 12, 3, 15), kind: .week, calendar: calendar)
         let thisDays = (0..<7).map { calendar.date(byAdding: .day, value: $0, to: thisWeek.start)! }
@@ -189,6 +190,7 @@ final class AppsPageTests: XCTestCase {
     private func snapshot(_ name: String, table: UsageTable<AppIdentity>, width: CGFloat,
                           size: DynamicTypeSize, scheme: ColorScheme) throws {
         let view = UsageGrid(table: table, fixedWidth: width)
+            .bePresentAppearance()
             .frame(width: width, height: 620, alignment: .top)
             .background(Theme.page)
             .environment(\.dynamicTypeSize, size)
