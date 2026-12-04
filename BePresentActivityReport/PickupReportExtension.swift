@@ -9,6 +9,9 @@ struct PickupReportExtension: DeviceActivityReportExtension {
         HourlyPickupReport { HourlyPickupView(counts: $0) }
         CalendarPickupReport { CalendarPickupView(counts: $0) }
         TodayUsageReport { TodayPageView(usage: $0) }
+        AppsUsageReport(kind: .week) { AppsGridView(content: $0) }
+        AppsUsageReport(kind: .month) { AppsGridView(content: $0) }
+        AppsUsageReport(kind: .year) { AppsGridView(content: $0) }
     }
 }
 
