@@ -1,40 +1,21 @@
 name: iOS Build
+# One Mac job per pull request: simulator tests (with Today and Apps
+# snapshots) and an unsigned device build. Merges to main are built by the
+# TestFlight workflow, so this doesn't run again there.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  # A newer push to the same PR replaces an older run still in progress.
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  build:
+  build-and-test:
     # Apple-silicon macos-26 runners were not being assigned; Intel ones are.
     runs-on: macos-26-intel
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode
-        run: ci/select-xcode.sh
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate Xcode project
-        run: xcodegen generate
-      - name: Compile unsigned iPhone app
-        run: |
-          set -o pipefail
-          xcodebuild -project BePresent.xcodeproj -scheme BePresent -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
-      - name: Upload unsigned build
-        uses: actions/upload-artifact@v4
-        with:
-          name: BePresent-unsigned
-          path: build/Build/Products/Debug-iphoneos/BePresent.app
-          if-no-files-found: error
-
-  simulator-tests:
-    # Hour-state tests and Today page snapshots with sample data. Screen Time
-    # itself only works on a physical iPhone.
-    runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
@@ -62,18 +43,30 @@ jobs:
           set -o pipefail
           TEST_RUNNER_SNAPSHOT_DIR="$PWD/snapshots" xcodebuild test -project BePresent.xcodeproj -scheme BePresent \
             -destination "id=$SIM_UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
-      - name: Print snapshots (temporary, for remote review)
+      - name: Print snapshots to the log
+        # Lets reviewers without artifact access decode the snapshots.
         if: always()
         run: |
           for f in snapshots/*.png; do
+            [ -e "$f" ] || continue
             echo "SNAPSHOT-BEGIN $(basename "$f")"
             base64 -i "$f" | fold -w 4000
             echo "SNAPSHOT-END"
           done
-      - name: Upload Today page snapshots
+      - name: Upload snapshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: today-snapshots
+          name: snapshots
           path: snapshots
           if-no-files-found: warn
+      - name: Compile unsigned iPhone app
+        run: |
+          set -o pipefail
+          xcodebuild -project BePresent.xcodeproj -scheme BePresent -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - name: Upload unsigned build
+        uses: actions/upload-artifact@v4
+        with:
+          name: BePresent-unsigned
+          path: build/Build/Products/Debug-iphoneos/BePresent.app
+          if-no-files-found: error

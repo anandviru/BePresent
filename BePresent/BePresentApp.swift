@@ -201,6 +201,8 @@ struct RootView: View {
         TabView {
             NavigationStack { TodayView() }
                 .tabItem { Label("Today", systemImage: "leaf") }
+            NavigationStack { AppsView() }
+                .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
             NavigationStack { HistoryView(tracker: tracker) }
                 .tabItem { Label("History", systemImage: "chart.bar.xaxis") }
             NavigationStack { PickupsView() }
