@@ -13,16 +13,22 @@ final class TodayPageTests: XCTestCase {
         calendar.date(byAdding: .minute, value: hour * 60 + minute, to: dayStart)!
     }
 
-    /// Mirrors the reference: 2h 10m by 2:35 pm, with 1 pm a confirmed zero.
+    /// Mirrors the reference: 2h 10m and `pickups` pickups by 2:35 pm, with
+    /// 1 pm a confirmed zero.
     private func sampleUsage(now: Date, screenGoal: Int? = 180, pickupGoal: Int? = 30, pickups: Int = 24) -> TodayUsage {
         let minutes = [0, 0, 0, 0, 0, 0, 4, 8, 16, 10, 21, 17, 20, 0, 18]
+        let counts = [0, 0, 0, 0, 0, 0, 1, 2, 3, 2, 4, 3, 3, 0, 2]  // 20 in all
         var hours: [Int: TimeInterval] = [:]
+        var hourPickups: [Int: Int] = [:]
         for hour in 0...calendar.component(.hour, from: now) where hour < minutes.count {
             hours[hour] = Double(minutes[hour] * 60)
+            hourPickups[hour] = counts[hour]
         }
         hours[13] = nil  // Missing segment, but Screen Time updated past it.
+        hourPickups[13] = nil
         hours[12] = 20 * 60 + 16 * 60  // keep the total at 2h 10m
-        return TodayUsage(dayStart: dayStart, hours: hours, pickups: pickups, lastUpdated: now,
+        hourPickups[8, default: 0] += pickups - 20
+        return TodayUsage(dayStart: dayStart, hours: hours, hourPickups: hourPickups, lastUpdated: now,
                           screenTimeGoal: screenGoal.map { TimeInterval($0 * 60) },
                           pickupGoal: pickupGoal)
     }
@@ -105,9 +111,73 @@ final class TodayPageTests: XCTestCase {
     func testNoZeroWithoutData() {
         let now = time(14, 35)
         let sample = sampleUsage(now: now)
-        let usage = TodayUsage(dayStart: sample.dayStart, hours: sample.hours, pickups: sample.pickups,
+        let usage = TodayUsage(dayStart: sample.dayStart, hours: sample.hours, hourPickups: sample.hourPickups,
                                lastUpdated: time(12, 10))
-        XCTAssertNil(HourClock(now: now, usage: usage).duration(of: 13), "Hour after Screen Time's last update has no data yet")
+        let clock = HourClock(now: now, usage: usage)
+        XCTAssertNil(clock.duration(of: 13), "Hour after Screen Time's last update has no data yet")
+        XCTAssertNil(clock.pickups(of: 13), "Pickups are never guessed for an hour without data")
+    }
+
+    func testHourlyPickups() {
+        let now = time(14, 35)
+        let clock = HourClock(now: now, usage: sampleUsage(now: now))
+        XCTAssertEqual(clock.pickups(of: 8), 7)
+        XCTAssertEqual(clock.pickups(of: 13), 0, "Confirmed zero")
+        XCTAssertEqual(clock.pickups(of: 14), 2, "So far in the current hour")
+        XCTAssertEqual(pickupText(1), "1 pickup")
+        XCTAssertEqual(pickupText(5), "5 pickups")
+        XCTAssertEqual((0..<24).compactMap { clock.pickups(of: $0) }.reduce(0, +), 24, "Hours add up to the ring")
+    }
+
+    // MARK: Time of day
+
+    func testDayPartsCoverEachHourOnce() {
+        let hours = DayPart.allCases.flatMap(\.hours).sorted()
+        XCTAssertEqual(hours, Array(0..<24))
+        XCTAssertEqual(DayPart.afternoon.hours.first, 12, "Noon belongs to Afternoon")
+        XCTAssertEqual(DayPart.night.hours, Array(0..<6), "Night is midnight to 6 AM of the displayed date")
+        XCTAssertEqual(DayPart.allCases, [.morning, .afternoon, .evening, .night], "Grid order")
+        XCTAssertEqual(DayPart.morning.range, "6 AM – 12 PM")
+        XCTAssertEqual(DayPart.evening.range, "6 PM – 12 AM")
+        XCTAssertEqual(DayPart.night.range, "12 AM – 6 AM")
+    }
+
+    func testTimeOfDayTotalsMatchHourly() {
+        let now = time(14, 35)
+        let usage = sampleUsage(now: now)
+        let clock = HourClock(now: now, usage: usage)
+
+        let night = clock.summary(of: .night)
+        XCTAssertEqual(night.phase, .completed)
+        XCTAssertEqual(night.duration, 0, "Confirmed zero, not a dash")
+        XCTAssertEqual(night.pickups, 0)
+
+        let morning = clock.summary(of: .morning)
+        XCTAssertEqual(morning.duration, 76 * 60)
+        XCTAssertEqual(morning.pickups, 19)
+
+        let afternoon = clock.summary(of: .afternoon)
+        XCTAssertEqual(afternoon.phase, .current)
+        XCTAssertEqual(afternoon.duration, 54 * 60, "So far")
+        XCTAssertEqual(afternoon.pickups, 5)
+
+        let evening = clock.summary(of: .evening)
+        XCTAssertEqual(evening, DayPartSummary(phase: .future, duration: nil, pickups: nil))
+
+        let parts = DayPart.allCases.map { clock.summary(of: $0) }
+        XCTAssertEqual(parts.compactMap(\.duration).reduce(0, +), usage.total)
+        XCTAssertEqual(parts.compactMap(\.pickups).reduce(0, +), usage.pickups)
+    }
+
+    func testPartDurationsSumBeforeRounding() {
+        // Six hours of 30.5 s each: 3 minutes in all, though each hour rounds to 0.
+        var hours: [Int: TimeInterval] = [:]
+        for hour in 6..<12 { hours[hour] = 30.5 }
+        let usage = TodayUsage(dayStart: dayStart, hours: hours, hourPickups: [:], lastUpdated: time(23, 0))
+        let morning = HourClock(now: time(23, 0), usage: usage).summary(of: .morning)
+        XCTAssertEqual(partDuration(morning.duration!), "3 min")
+        XCTAssertEqual(partDuration(16 * 60), "16 min")
+        XCTAssertEqual(partDuration(3 * 3600 + 24 * 60), "3h 24m")
     }
 
     func testHourLabels() {
@@ -124,7 +194,10 @@ final class TodayPageTests: XCTestCase {
         let base = sampleUsage(now: now)
         XCTAssertEqual(compactDuration(base.total), "2h 10m")
         try snapshot("compact-dark", usage: base, now: now, width: 375, size: .large, scheme: .dark)
-        try snapshot("compact-light", usage: base, now: now, width: 375, size: .large, scheme: .light)
+        // The phone in Light appearance: still black and green.
+        try snapshot("compact-light-locked", usage: base, now: now, width: 375, size: .large, scheme: .light)
+        try snapshot("time-of-day-dark", usage: base, now: now, width: 375, size: .large, scheme: .dark, mode: .timeOfDay)
+        try snapshot("se-dark", usage: base, now: now, width: 320, size: .large, scheme: .dark)
         try snapshot("compact-xxxl-dark", usage: base, now: now, width: 375, size: .xxxLarge, scheme: .dark)
         try snapshot("compact-ax3-dark", usage: base, now: now, width: 375, size: .accessibility3, scheme: .dark)
         try snapshot("compact-9am-selected-dark", usage: base, now: now, width: 375, size: .large, scheme: .dark, selection: 9)
@@ -137,8 +210,10 @@ final class TodayPageTests: XCTestCase {
     }
 
     private func snapshot(_ name: String, usage: TodayUsage, now: Date, width: CGFloat,
-                          size: DynamicTypeSize, scheme: ColorScheme, selection: Int? = nil) throws {
-        let view = TodayPageContent(usage: usage, fixedNow: now, initialSelection: selection)
+                          size: DynamicTypeSize, scheme: ColorScheme, selection: Int? = nil,
+                          mode: BreakdownMode = .hourly) throws {
+        let view = TodayPageContent(usage: usage, fixedNow: now, initialSelection: selection, initialMode: mode)
+            .bePresentAppearance()
             .frame(width: width)
             .background(Theme.page)
             .environment(\.dynamicTypeSize, size)

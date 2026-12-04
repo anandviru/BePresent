@@ -10,7 +10,7 @@ struct TodayUsageReport: DeviceActivityReportScene {
         let calendar = Calendar.current
         let dayStart = calendar.startOfDay(for: now)
         var hours: [Int: TimeInterval] = [:]
-        var pickupCount: Int?
+        var hourPickups: [Int: Int] = [:]
         var lastUpdated: Date?
 
         for await device in data {
@@ -18,10 +18,12 @@ struct TodayUsageReport: DeviceActivityReportScene {
             for await segment in device.activitySegments {
                 let start = segment.dateInterval.start
                 guard start >= dayStart, start <= now else { continue }
+                // Hourly segments start on the hour, so each one lands in
+                // exactly one hour (and one part of the day).
                 let hour = calendar.component(.hour, from: start)
                 hours[hour, default: 0] += segment.totalActivityDuration
-                // Same pickup calculation as the Pickups tab.
-                pickupCount = (pickupCount ?? 0) + (await pickups(in: segment))
+                // Same pickup calculation as the ring and the Pickups tab.
+                hourPickups[hour, default: 0] += await pickups(in: segment)
             }
         }
 
@@ -31,7 +33,7 @@ struct TodayUsageReport: DeviceActivityReportScene {
         return TodayUsage(
             dayStart: dayStart,
             hours: hours,
-            pickups: pickupCount,
+            hourPickups: hourPickups,
             lastUpdated: lastUpdated,
             screenTimeGoal: screenGoal > 0 ? TimeInterval(screenGoal * 60) : nil,
             pickupGoal: pickupGoal > 0 ? pickupGoal : nil
@@ -55,8 +57,8 @@ struct TodayUsage {
     let dayStart: Date
     /// Screen Time per local hour of the day, keyed 0–23.
     let hours: [Int: TimeInterval]
-    /// Pickups today, or nil when Screen Time reported no segments for today.
-    let pickups: Int?
+    /// Pickups per local hour of the day, keyed 0–23, from the same segments.
+    let hourPickups: [Int: Int]
     /// When Screen Time last updated this device's data.
     let lastUpdated: Date?
     /// Daily goals from Settings; nil when unset.
@@ -65,6 +67,8 @@ struct TodayUsage {
 
     var hasData: Bool { !hours.isEmpty }
     var total: TimeInterval { hours.values.reduce(0, +) }
+    /// Pickups today, or nil when Screen Time reported no segments for today.
+    var pickups: Int? { hourPickups.isEmpty ? nil : hourPickups.values.reduce(0, +) }
 }
 
 // MARK: - Hour states
@@ -93,18 +97,88 @@ struct HourClock {
         return .future
     }
 
-    /// Recorded usage for an hour that has started, or nil when Screen Time
-    /// hasn't reported that hour yet. A missing hour only counts as zero once
-    /// Screen Time's data has been updated past it.
-    func duration(of hour: Int) -> TimeInterval? {
-        if let recorded = usage.hours[hour] { return recorded }
-        guard let updated = usage.lastUpdated else { return nil }
+    /// Whether a started hour without a segment is a confirmed zero: Screen
+    /// Time's data has been updated past it (or past its start, if current).
+    private func confirmedEmpty(_ hour: Int) -> Bool {
+        guard let updated = usage.lastUpdated else { return false }
         switch phase(of: hour) {
-        case .completed: return updated >= start(of: hour + 1) ? 0 : nil
-        case .current: return updated >= start(of: hour) ? 0 : nil
-        case .future: return nil
+        case .completed: return updated >= start(of: hour + 1)
+        case .current: return updated >= start(of: hour)
+        case .future: return false
         }
     }
+
+    /// Recorded usage for an hour that has started, or nil when Screen Time
+    /// hasn't reported that hour yet.
+    func duration(of hour: Int) -> TimeInterval? {
+        if let recorded = usage.hours[hour] { return recorded }
+        return confirmedEmpty(hour) ? 0 : nil
+    }
+
+    /// Recorded pickups for an hour that has started, or nil without data.
+    func pickups(of hour: Int) -> Int? {
+        if let recorded = usage.hourPickups[hour] { return recorded }
+        return confirmedEmpty(hour) ? 0 : nil
+    }
+
+    /// Totals for a part of the day: so far for the current part, nil for a
+    /// part that hasn't started or has no data at all. Durations are summed
+    /// before any rounding.
+    func summary(of part: DayPart) -> DayPartSummary {
+        let started = part.hours.filter { phase(of: $0) != .future }
+        guard !started.isEmpty else { return DayPartSummary(phase: .future, duration: nil, pickups: nil) }
+        let partPhase: HourPhase = phase(of: part.hours.last!) == .completed ? .completed : .current
+        let durations = started.compactMap { duration(of: $0) }
+        let counts = started.compactMap { pickups(of: $0) }
+        return DayPartSummary(
+            phase: partPhase,
+            duration: durations.isEmpty ? nil : durations.reduce(0, +),
+            pickups: counts.isEmpty ? nil : counts.reduce(0, +)
+        )
+    }
+}
+
+/// The four parts of the displayed day, in grid order.
+enum DayPart: CaseIterable, Identifiable {
+    case morning, afternoon, evening, night
+
+    var id: Self { self }
+
+    /// Local hours, each in exactly one part: noon belongs to Afternoon and
+    /// Night is midnight to 6 AM of the displayed date.
+    var hours: [Int] {
+        switch self {
+        case .night: return Array(0..<6)
+        case .morning: return Array(6..<12)
+        case .afternoon: return Array(12..<18)
+        case .evening: return Array(18..<24)
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .morning: return "Morning"
+        case .afternoon: return "Afternoon"
+        case .evening: return "Evening"
+        case .night: return "Night"
+        }
+    }
+
+    /// "6 AM – 12 PM"
+    var range: String {
+        "\(hourText(hours.first!, uppercase: true)) – \(hourText((hours.last! + 1) % 24, uppercase: true))"
+    }
+}
+
+struct DayPartSummary: Equatable {
+    let phase: HourPhase
+    let duration: TimeInterval?
+    let pickups: Int?
+}
+
+enum BreakdownMode: Hashable {
+    case hourly
+    case timeOfDay
 }
 
 // MARK: - Page
@@ -119,6 +193,7 @@ struct TodayPageView: View {
         }
         .scrollIndicators(.visible)
         .background(Theme.page.ignoresSafeArea())
+        .bePresentAppearance()
     }
 }
 
@@ -129,23 +204,34 @@ struct TodayPageContent: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedHour: Int?
+    @State private var mode: BreakdownMode
 
-    init(usage: TodayUsage, fixedNow: Date? = nil, initialSelection: Int? = nil) {
+    init(usage: TodayUsage, fixedNow: Date? = nil, initialSelection: Int? = nil, initialMode: BreakdownMode = .hourly) {
         self.usage = usage
         self.fixedNow = fixedNow
         _selectedHour = State(initialValue: initialSelection)
+        _mode = State(initialValue: initialMode)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
+        VStack(alignment: .leading, spacing: 20) {
             ringsPanel
+            Text("Usage breakdown")
+                .font(.title2.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 4)
+            BreakdownPicker(mode: $mode)
             TimelineView(.everyMinute) { timeline in
-                hourlySection(clock: HourClock(now: fixedNow ?? timeline.date, usage: usage))
+                let clock = HourClock(now: fixedNow ?? timeline.date, usage: usage)
+                switch mode {
+                case .hourly: hourlySection(clock: clock)
+                case .timeOfDay: timeOfDaySection(clock: clock)
+                }
             }
         }
         .padding(.horizontal, Theme.pagePadding)
-        .padding(.top, 16)
-        // Room for the last grid row and its detail above the tab bar.
+        .padding(.top, 12)
+        // Room for the last row and its detail above the tab bar.
         .padding(.bottom, 40)
     }
 
@@ -166,42 +252,30 @@ struct TodayPageContent: View {
         )
         return Group {
             if typeSize.isAccessibilitySize {
-                VStack(spacing: 28) { screenTime; pickups }
+                VStack(spacing: 24) { screenTime; pickups }
             } else {
-                HStack(alignment: .top, spacing: 24) { screenTime; pickups }
+                HStack(alignment: .top, spacing: 20) { screenTime; pickups }
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(Theme.panelPadding)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous))
+        .padding(.vertical, 18)
+        .padding(.horizontal, 16)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
-    // MARK: Usage by hour
+    // MARK: Hourly
 
-    private var columnCount: Int {
-        switch typeSize {
-        case ...DynamicTypeSize.xLarge: return 6
-        case .xxLarge, .xxxLarge: return 4
-        case .accessibility1, .accessibility2: return 3
-        default: return 2
-        }
-    }
+    /// Four columns as in the mockup; two at accessibility sizes so both
+    /// numbers stay readable.
+    private var columnCount: Int { typeSize.isAccessibilitySize ? 2 : 4 }
 
     private func hourlySection(clock: HourClock) -> some View {
         let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: columnCount)
         let peak = (0..<24).compactMap { clock.phase(of: $0) == .future ? nil : clock.duration(of: $0) }.max() ?? 0
         let currentHour = (0..<24).first { clock.phase(of: $0) == .current }
+        let shown = selectedHour ?? currentHour
 
-        return VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Usage by hour")
-                    .font(.title2.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text("Minutes of phone use each hour")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        return VStack(alignment: .leading, spacing: 12) {
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(0..<24, id: \.self) { hour in
                     let phase = clock.phase(of: hour)
@@ -212,32 +286,79 @@ struct TodayPageContent: View {
                             hour: hour,
                             phase: phase,
                             duration: phase == .future ? nil : clock.duration(of: hour),
+                            pickups: phase == .future ? nil : clock.pickups(of: hour),
                             peak: peak,
-                            isSelected: selectedHour == hour
+                            isSelected: shown == hour
                         )
                     }
                     .buttonStyle(.plain)
                 }
             }
-            if let hour = selectedHour ?? currentHour {
+            if let hour = shown {
                 Text(detail(for: hour, clock: clock))
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
             }
         }
     }
 
     private func detail(for hour: Int, clock: HourClock) -> String {
         let range = "\(hourText(hour, uppercase: true))–\(hourText((hour + 1) % 24, uppercase: true))"
-        switch clock.phase(of: hour) {
-        case .future:
-            return range
-        case .completed, .current:
-            guard let duration = clock.duration(of: hour) else { return "\(range) · No data yet" }
-            return "\(range) · \(usageDuration(duration))"
+        guard clock.phase(of: hour) != .future else { return range }
+        let duration = clock.duration(of: hour)
+        let pickups = clock.pickups(of: hour)
+        if duration == nil && pickups == nil { return "\(range) · No data yet" }
+        return "\(range) · \(duration.map(usageMinutes) ?? "–") · \(pickups.map(pickupText) ?? "– pickups")"
+    }
+
+    // MARK: Time of day
+
+    private func timeOfDaySection(clock: HourClock) -> some View {
+        let peak = DayPart.allCases.compactMap { clock.summary(of: $0).duration }.max() ?? 0
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12),
+                            count: typeSize.isAccessibilitySize ? 1 : 2)
+        return LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(DayPart.allCases) { part in
+                DayPartTile(part: part, summary: clock.summary(of: part), peak: peak)
+            }
         }
+    }
+}
+
+/// Hourly / Time of day, as a dark capsule with a green selected pill.
+struct BreakdownPicker: View {
+    @Binding var mode: BreakdownMode
+
+    var body: some View {
+        HStack(spacing: 4) {
+            option("Hourly", .hourly)
+            option("Time of day", .timeOfDay)
+        }
+        .padding(4)
+        .background(Theme.neutralTile, in: Capsule())
+        .accessibilityElement(children: .contain)
+    }
+
+    private func option(_ title: LocalizedStringKey, _ value: BreakdownMode) -> some View {
+        let selected = mode == value
+        return Button {
+            mode = value
+        } label: {
+            Text(title)
+                .font(.body.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color.white : Color.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background {
+                    if selected { Capsule().fill(Theme.accent) }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
 
@@ -254,7 +375,7 @@ struct GoalRing: View {
     private let lineWidth: CGFloat = 2
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             ZStack {
                 Circle()
                     .stroke(state.trackColor, lineWidth: lineWidth)
@@ -265,17 +386,18 @@ struct GoalRing: View {
                         .rotationEffect(.degrees(-90))
                 }
                 Text(value ?? "–")
-                    .font(.system(size: 40, weight: .light))
+                    .font(.system(size: 30, weight: .semibold))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.4)
                     .foregroundStyle(value == nil ? .secondary : .primary)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 12)
             }
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 220)
+            .frame(maxWidth: 132)
             Text(label)
-                .font(.title3)
+                .font(.body)
+                .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -290,27 +412,28 @@ struct HourTile: View {
     let hour: Int
     let phase: HourPhase
     let duration: TimeInterval?
+    let pickups: Int?
     let peak: TimeInterval
     let isSelected: Bool
 
-    private let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    private let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
     var body: some View {
-        VStack(spacing: 4) {
-            Text(hourText(hour, uppercase: false))
-                .font(.callout)
-                .foregroundStyle(.primary)
-            // The second line always takes up space, even when it is blank.
-            Text(minutesText ?? " ")
-                .font(.footnote.monospacedDigit())
+        VStack(alignment: .leading, spacing: 1) {
+            Text(hourText(hour, uppercase: true))
+                .font(.caption)
+            Text(minutesText)
+                .font(.headline.monospacedDigit())
+            Text(pickupsText)
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .opacity(minutesText == nil ? 0 : 1)
         }
+        .foregroundStyle(phase == .future ? Color.secondary : Color.primary)
         .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .padding(3)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .aspectRatio(1, contentMode: .fit)
+        .minimumScaleFactor(0.6)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack {
                 shape.fill(Theme.neutralTile)
@@ -318,10 +441,8 @@ struct HourTile: View {
             }
         }
         .overlay {
-            if phase == .current {
-                shape.strokeBorder(Theme.accent, lineWidth: 2)
-            } else if isSelected {
-                shape.strokeBorder(Color.secondary.opacity(0.6), lineWidth: 1)
+            if isSelected {
+                shape.strokeBorder(Theme.accent, lineWidth: 1.5)
             }
         }
         .contentShape(shape)
@@ -331,29 +452,80 @@ struct HourTile: View {
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
-    private var minutesText: String? {
-        guard phase != .future else { return nil }
-        guard let duration else { return "–" }
+    private var minutesText: String {
+        guard phase != .future, let duration else { return "—" }
         return usageMinutes(duration)
     }
 
-    /// Subtle dark-green shading by usage; none for upcoming or unknown hours.
+    private var pickupsText: String {
+        guard phase != .future, let pickups else { return "—" }
+        return pickupText(pickups)
+    }
+
+    /// Subtle green by usage; none for upcoming or unknown hours.
     private var shading: Double {
         guard phase != .future, let duration, duration > 0 else { return 0 }
         // Relative to the busiest hour, but a quiet day never looks heavy.
         let intensity = min(1, duration / max(peak, 1_800))
-        return 0.12 + 0.33 * intensity
+        return 0.15 + 0.4 * intensity
     }
 
     private var spokenValue: String {
-        switch phase {
-        case .future:
-            return "Upcoming"
-        case .completed:
-            return duration.map(usageDuration) ?? "No data yet"
-        case .current:
-            return "\(duration.map(usageDuration) ?? "No data yet") so far, current hour"
+        guard phase != .future else { return "Upcoming" }
+        guard duration != nil || pickups != nil else { return "No data yet" }
+        let value = "\(duration.map(usageDuration) ?? "no usage data"), \(pickups.map(pickupText) ?? "no pickup data")"
+        return phase == .current ? "\(value) so far, current hour" : value
+    }
+}
+
+/// One of the four larger Time of day tiles.
+struct DayPartTile: View {
+    let part: DayPart
+    let summary: DayPartSummary
+    let peak: TimeInterval
+
+    private let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(part.title)
+                .font(.title3.weight(.bold))
+            Text(part.range)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Text(summary.duration.map(partDuration) ?? "—")
+                .font(.system(.largeTitle, weight: .bold).monospacedDigit())
+                .foregroundStyle(summary.duration == nil ? Color.secondary : Color.primary)
+                .padding(.top, 10)
+            Text(summary.pickups.map(pickupText) ?? "—")
+                .font(.body.monospacedDigit())
+                .foregroundStyle(.secondary)
         }
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                shape.fill(Theme.neutralTile)
+                shape.fill(Theme.accent.opacity(shading))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(part.title), \(part.range)")
+        .accessibilityValue(spokenValue)
+    }
+
+    private var shading: Double {
+        guard let duration = summary.duration, duration > 0 else { return 0 }
+        return 0.15 + 0.4 * min(1, duration / max(peak, 3_600))
+    }
+
+    private var spokenValue: String {
+        guard summary.phase != .future else { return "Upcoming" }
+        guard summary.duration != nil || summary.pickups != nil else { return "No data yet" }
+        let value = "\(summary.duration.map(usageDuration) ?? "no usage data"), \(summary.pickups.map(pickupText) ?? "no pickup data")"
+        return summary.phase == .current ? "\(value) so far" : value
     }
 }
 
@@ -385,4 +557,14 @@ func usageDuration(_ duration: TimeInterval) -> String {
     let hours = minutes / 60
     if hours == 0 { return "\(minutes) min" }
     return "\(hours) hr \(minutes % 60) min"
+}
+
+/// "1 pickup", "33 pickups".
+func pickupText(_ count: Int) -> String {
+    count == 1 ? "1 pickup" : "\(count.formatted()) pickups"
+}
+
+/// "16 min" under an hour, "3h 24m" from an hour.
+func partDuration(_ duration: TimeInterval) -> String {
+    duration < 3_600 ? usageMinutes(duration) : compactDuration(duration)
 }

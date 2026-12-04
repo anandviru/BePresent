@@ -135,6 +135,7 @@ struct AppsGridView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.page.ignoresSafeArea())
+        .bePresentAppearance()
     }
 }
 
