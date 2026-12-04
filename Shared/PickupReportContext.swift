@@ -6,6 +6,7 @@ extension DeviceActivityReport.Context {
     static let pickups = Self("BePresent Pickups")
     static let pickupCalendar = Self("BePresent Pickup Calendar")
     static let pickupHours = Self("BePresent Pickup Hours")
+    static let history = Self("BePresent History")
 }
 
 struct PickupReportingPeriod {

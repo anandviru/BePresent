@@ -29,7 +29,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: "NO"
-        INFOPLIST_KEY_CFBundleDisplayName: BePresent
+        INFOPLIST_KEY_CFBundleDisplayName: Phone Time
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
         MARKETING_VERSION: "0.1.0"
@@ -52,7 +52,7 @@ targets:
     info:
       path: BePresentActivityReport/Info.plist
       properties:
-        CFBundleDisplayName: BePresent Activity Report
+        CFBundleDisplayName: Phone Time Activity Report
         UIUserInterfaceStyle: Dark
         EXAppExtensionAttributes:
           EXExtensionPointIdentifier: com.apple.deviceactivityui.report-extension
@@ -84,6 +84,7 @@ targets:
       - BePresentActivityReport/TodayUsageReport.swift
       - BePresentActivityReport/AppsUsageTable.swift
       - BePresentActivityReport/AppsUsageReport.swift
+      - BePresentActivityReport/HistoryReport.swift
       - Shared/PickupReportContext.swift
       - Shared/Theme.swift
       - Shared/UsagePeriod.swift

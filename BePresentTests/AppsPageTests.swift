@@ -147,6 +147,37 @@ final class AppsPageTests: XCTestCase {
         XCTAssertEqual(shortDuration(0), "0m")
     }
 
+    // MARK: Top apps
+
+    func testRowLimitKeepsMostUsed() {
+        let week = UsagePeriod.containing(date(2026, 11, 26), kind: .week, calendar: calendar)
+        let day = week.start
+        var usage: [String: [Date: TimeInterval]] = [:]
+        for (index, name) in ["A", "B", "C", "D", "E", "F", "G"].enumerated() {
+            usage[name] = [day: TimeInterval((index + 1) * 600)]
+        }
+        let table = UsageTable(period: week, now: date(2026, 12, 4), usage: usage,
+                               names: Dictionary(uniqueKeysWithValues: usage.keys.map { ($0, $0) }),
+                               coveredDays: [day], rowLimit: 5, calendar: calendar)
+        XCTAssertEqual(table.rows.map(\.key), ["G", "F", "E", "D", "C"])
+        XCTAssertEqual(table.peak, 70 * 60)
+    }
+
+    func testTopAppsByPart() {
+        let usage: [String: [DayPart: TimeInterval]] = [
+            "Safari": [.morning: 600, .evening: 60],
+            "Mail": [.morning: 900],
+            "Notes": [.morning: 600],
+            "Maps": [.overnight: 0],
+        ]
+        let parts = topApps(byPart: usage, names: ["Safari": "Safari", "Mail": "Mail", "Notes": "Notes", "Maps": "Maps"],
+                            limit: 2)
+        XCTAssertEqual(parts[.morning]?.map(\.key), ["Mail", "Notes"], "Most used first, ties by name, top 2")
+        XCTAssertEqual(parts[.evening]?.map(\.key), ["Safari"])
+        XCTAssertEqual(parts[.overnight]?.isEmpty, true, "Zero use is left out")
+        XCTAssertEqual(parts[.afternoon]?.isEmpty, true)
+    }
+
     // MARK: Snapshots
 
     func testSnapshots() throws {
@@ -171,12 +202,28 @@ final class AppsPageTests: XCTestCase {
             names[.name(name)] = name
         }
         let weekTable = UsageTable(period: week, now: date(2026, 12, 4), usage: usage, names: names,
-                                   coveredDays: Set(days), calendar: calendar)
-        try snapshot("apps-week-dark", table: weekTable, width: 390, size: .large, scheme: .dark)
-        try snapshot("apps-week-compact-dark", table: weekTable, width: 375, size: .large, scheme: .dark)
-        try snapshot("apps-week-xxxl-dark", table: weekTable, width: 390, size: .xxxLarge, scheme: .dark)
+                                   coveredDays: Set(days), rowLimit: AppsWeek.topCount, calendar: calendar)
+        XCTAssertEqual(weekTable.rows.count, 5, "Only the top 5 apps")
+        let partMinutes: [String: [DayPart: Int]] = [
+            "Safari": [.morning: 90, .afternoon: 60, .evening: 50],
+            "YouTube": [.evening: 100, .overnight: 20, .afternoon: 20],
+            "Instagram": [.morning: 30, .afternoon: 40, .evening: 30],
+            "Messages": [.morning: 40, .afternoon: 20, .evening: 10],
+            "A very long app name indeed": [.afternoon: 75],
+            "Maps": [.morning: 25, .afternoon: 30], "Mail": [.morning: 45],
+            "Chess": [.evening: 35], "Notes": [.overnight: 5, .evening: 15],
+        ]
+        var partUsage: [AppIdentity: [DayPart: TimeInterval]] = [:]
+        for (name, parts) in partMinutes {
+            partUsage[.name(name)] = parts.mapValues { TimeInterval($0 * 60) }
+        }
+        let weekContent = AppsWeek(table: weekTable, parts: topApps(byPart: partUsage, names: names),
+                                   now: date(2026, 12, 4))
+        try snapshot("apps-week-dark", week: weekContent, width: 390, size: .large, scheme: .dark)
+        try snapshot("apps-week-compact-dark", week: weekContent, width: 375, size: .large, scheme: .dark)
+        try snapshot("apps-week-xxxl-dark", week: weekContent, width: 390, size: .xxxLarge, scheme: .dark)
         // The phone in Light appearance: still black and green.
-        try snapshot("apps-week-light-locked", table: weekTable, width: 390, size: .large, scheme: .light)
+        try snapshot("apps-week-light-locked", week: weekContent, width: 390, size: .large, scheme: .light)
 
         let thisWeek = UsagePeriod.containing(date(2026, 12, 3, 15), kind: .week, calendar: calendar)
         let thisDays = (0..<7).map { calendar.date(byAdding: .day, value: $0, to: thisWeek.start)! }
@@ -184,14 +231,16 @@ final class AppsPageTests: XCTestCase {
                                  usage: [.name("Safari"): [thisDays[0]: 1_800, thisDays[2]: 900]],
                                  names: [.name("Safari"): "Safari"],
                                  coveredDays: Set(thisDays[1...2]), calendar: calendar)
-        try snapshot("apps-week-partial-future-dark", table: current, width: 390, size: .large, scheme: .dark)
+        try snapshot("apps-week-partial-future-dark",
+                     week: AppsWeek(table: current, parts: [:], now: date(2026, 12, 3, 15)),
+                     width: 390, size: .large, scheme: .dark)
     }
 
-    private func snapshot(_ name: String, table: UsageTable<AppIdentity>, width: CGFloat,
+    private func snapshot(_ name: String, week: AppsWeek, width: CGFloat,
                           size: DynamicTypeSize, scheme: ColorScheme) throws {
-        let view = UsageGrid(table: table, fixedWidth: width)
+        let view = AppsWeekContent(week: week, width: width)
             .bePresentAppearance()
-            .frame(width: width, height: 620, alignment: .top)
+            .frame(width: width, alignment: .top)
             .background(Theme.page)
             .environment(\.dynamicTypeSize, size)
             .environment(\.colorScheme, scheme)

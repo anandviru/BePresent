@@ -24,7 +24,7 @@ struct AppsView: View {
                             .padding(.top, 60)
                             .accessibilityHidden(true)
                         DeviceActivityReport(period.kind.context,
-                                             filter: DeviceActivityFilter(segment: .daily(during: period.interval)))
+                                             filter: DeviceActivityFilter(segment: .hourly(during: period.interval)))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     // A new report for every range, so what's shown always

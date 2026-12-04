@@ -30,9 +30,26 @@ enum AppIdentity: Hashable, CustomStringConvertible {
     }
 }
 
-/// What the Apps grid needs from Screen Time, or why it has nothing to show.
+/// One week of app usage: the Mon–Sun grid of the top apps, and the top apps
+/// in each part of the day.
+struct AppsWeek {
+    let table: UsageTable<AppIdentity>
+    let parts: [DayPart: [PartApp<AppIdentity>]]
+    let now: Date
+
+    /// Apps shown in the grid and in each time-of-day tile.
+    static let topCount = 5
+
+    /// Whether a part of the day has begun on at least one day of the week.
+    func hasStarted(_ part: DayPart, calendar: Calendar = UsagePeriod.calendar) -> Bool {
+        let firstStart = calendar.date(byAdding: .hour, value: part.hours[0], to: table.period.start) ?? table.period.start
+        return firstStart <= now
+    }
+}
+
+/// What the Apps page needs from Screen Time, or why it has nothing to show.
 enum AppsReportContent {
-    case table(UsageTable<AppIdentity>)
+    case week(AppsWeek)
     case noData
 }
 
@@ -51,20 +68,26 @@ struct AppsUsageReport: DeviceActivityReportScene {
         let calendar = UsagePeriod.calendar
         let now = Date()
         var usage: [AppIdentity: [Date: TimeInterval]] = [:]
+        var partUsage: [AppIdentity: [DayPart: TimeInterval]] = [:]
         var names: [AppIdentity: String] = [:]
         var segmentDays = Set<Date>()
         var lastUpdated: Date?
 
+        // The host asks for hourly segments, so each one sits in exactly one
+        // day and one part of the day.
         for await device in data {
             lastUpdated = max(lastUpdated ?? device.lastUpdatedDate, device.lastUpdatedDate)
             for await segment in device.activitySegments {
-                let day = calendar.startOfDay(for: segment.dateInterval.start)
+                let start = segment.dateInterval.start
+                let day = calendar.startOfDay(for: start)
+                let part = DayPart(hour: calendar.component(.hour, from: start))
                 segmentDays.insert(day)
                 for await category in segment.categories {
                     for await activity in category.applications {
                         guard activity.totalActivityDuration > 0,
                               let id = AppIdentity(application: activity.application) else { continue }
                         usage[id, default: [:]][day, default: 0] += activity.totalActivityDuration
+                        partUsage[id, default: [:]][part, default: 0] += activity.totalActivityDuration
                         if names[id] == nil, let name = activity.application.localizedDisplayName {
                             names[id] = name
                         }
@@ -91,15 +114,18 @@ struct AppsUsageReport: DeviceActivityReportScene {
             }
         }
 
-        return .table(UsageTable(period: period, now: now, usage: usage, names: names,
-                                 coveredDays: covered, calendar: calendar))
+        let table = UsageTable(period: period, now: now, usage: usage, names: names,
+                               coveredDays: covered, rowLimit: AppsWeek.topCount, calendar: calendar)
+        return .week(AppsWeek(table: table,
+                              parts: topApps(byPart: partUsage, names: names, limit: AppsWeek.topCount),
+                              now: now))
     }
 }
 
-// MARK: - Grid
+// MARK: - Page
 
-/// Shared usage grid: app column pinned on the left, date headers pinned on
-/// top, and the cells scrolling in both directions underneath.
+/// The Apps page below the week navigator: the top apps grid, then the top
+/// apps in each part of the day. One vertical scroll view for both.
 struct AppsGridView: View {
     let content: AppsReportContent
 
@@ -108,27 +134,22 @@ struct AppsGridView: View {
             switch content {
             case .noData:
                 AppsMessage(
-                    title: "No Screen Time data for this period",
+                    title: "No Screen Time data for this week",
                     detail: "iOS keeps about 4 weeks of Screen Time history on this iPhone."
                 )
-            case let .table(table):
-                if table.rows.isEmpty {
+            case let .week(week):
+                if week.table.rows.isEmpty {
                     AppsMessage(
-                        title: table.hasCoverage ? "No app usage recorded" : "No Screen Time data for this period",
-                        detail: table.hasCoverage ? "Apps you use in this period will appear here." :
+                        title: week.table.hasCoverage ? "No app usage recorded" : "No Screen Time data for this week",
+                        detail: week.table.hasCoverage ? "Apps you use this week will appear here." :
                             "iOS keeps about 4 weeks of Screen Time history on this iPhone."
                     )
                 } else {
-                    VStack(spacing: 0) {
-                        if table.isPartial {
-                            Text("Screen Time only has part of this period. Cells marked – have no data; iOS keeps about 4 weeks of history.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
+                    GeometryReader { proxy in
+                        ScrollView(.vertical) {
+                            AppsWeekContent(week: week, width: proxy.size.width)
                         }
-                        UsageGrid(table: table)
+                        .scrollIndicators(.visible)
                     }
                 }
             }
@@ -136,6 +157,103 @@ struct AppsGridView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.page.ignoresSafeArea())
         .bePresentAppearance()
+    }
+}
+
+struct AppsWeekContent: View {
+    let week: AppsWeek
+    let width: CGFloat
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if week.table.isPartial {
+                Text("Screen Time only has part of this week. Cells marked – have no data; iOS keeps about 4 weeks of history.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            }
+            UsageGrid(table: week.table, width: width)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Time of day")
+                    .font(.title2.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                Text("Top apps in each part of the day this week")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, Theme.pagePadding)
+            .padding(.top, 28)
+            .padding(.bottom, 14)
+
+            let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12, alignment: .top),
+                                count: typeSize.isAccessibilitySize ? 1 : 2)
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+                ForEach(DayPart.allCases) { part in
+                    AppPartTile(part: part, apps: week.parts[part] ?? [], hasStarted: week.hasStarted(part))
+                }
+            }
+            .padding(.horizontal, Theme.pagePadding)
+        }
+        .frame(width: width, alignment: .topLeading)
+        // Room above the tab bar.
+        .padding(.bottom, 40)
+    }
+}
+
+/// One part of the day with its five most-used apps.
+struct AppPartTile: View {
+    let part: DayPart
+    let apps: [PartApp<AppIdentity>]
+    let hasStarted: Bool
+
+    private let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(part.title)
+                .font(.headline.weight(.bold))
+            Text(part.range)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 6)
+            if !hasStarted {
+                Text("—").font(.title3).foregroundStyle(.secondary)
+            } else if apps.isEmpty {
+                Text("No app use").font(.footnote).foregroundStyle(.secondary)
+            } else {
+                ForEach(apps) { app in
+                    HStack(spacing: 6) {
+                        AppIcon(key: app.key, size: 18)
+                        AppTitle(key: app.key, name: app.name)
+                            .font(.footnote)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(shortDuration(app.duration))
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .layoutPriority(1)
+                    }
+                    .frame(minHeight: 22)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            ZStack {
+                shape.fill(Theme.neutralTile)
+                shape.fill(Theme.panel)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(part.title), \(part.range)")
     }
 }
 
@@ -163,55 +281,25 @@ enum AppsGridMetrics {
     static let rowHeight: CGFloat = 50
     static let headerHeight: CGFloat = 36
     static let minColumnWidth: CGFloat = 36
-    static let dateColumnWidth: CGFloat = 48
     static let headerFont = Font.system(size: 13)
     static let nameFont = Font.system(size: 13)
     static let cellFont = Font.system(size: 14).monospacedDigit()
-    static let bottomClearance: CGFloat = 40
 }
 
-private struct GridScrollKey: PreferenceKey {
-    // nil means "not measured", so views that don't report can't reset it.
-    static let defaultValue: CGFloat? = nil
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
-}
-
-/// App column on the left, date header on top, cells beneath. Names and cells
-/// share one vertical scroll view, so rows always line up. Cells scroll
-/// sideways (Monthly, Yearly) under a header that follows them.
+/// The week grid: app column on the left, Mon–Sun across, one row per app.
+/// With five apps and seven days it always fits, so nothing scrolls inside it.
 struct UsageGrid: View {
     let table: UsageTable<AppIdentity>
-    /// Pins the layout width for snapshots; nil measures the screen.
-    var fixedWidth: CGFloat?
-
-    /// Where the cells' leading edge sits relative to the grid.
-    @State private var cellsMinX: CGFloat?
+    let width: CGFloat
 
     private typealias M = AppsGridMetrics
 
+    private var columnWidth: CGFloat {
+        max(M.minColumnWidth, ((width - M.nameWidth) / CGFloat(max(table.columns.count, 1))).rounded(.down))
+    }
+
     var body: some View {
-        if let fixedWidth {
-            grid(width: fixedWidth)
-        } else {
-            GeometryReader { proxy in grid(width: proxy.size.width) }
-        }
-    }
-
-    private func columnWidth(for width: CGFloat) -> CGFloat {
-        switch table.period.kind {
-        case .week:
-            return max(M.minColumnWidth, ((width - M.nameWidth) / 7).rounded(.down))
-        case .month, .year:
-            return M.dateColumnWidth
-        }
-    }
-
-    private func grid(width: CGFloat) -> some View {
-        let column = columnWidth(for: width)
-        let shift = (cellsMinX ?? M.nameWidth) - M.nameWidth
-
-        return VStack(spacing: 0) {
-            // Header row, outside the vertical scroll so it stays visible.
+        VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Text("App")
                     .font(M.headerFont)
@@ -219,102 +307,26 @@ struct UsageGrid: View {
                     .padding(.leading, 12)
                     .frame(width: M.nameWidth, height: M.headerHeight, alignment: .leading)
                     .overlay(alignment: .trailing) { divider(vertical: true) }
-                dateHeader(columnWidth: column)
-                    .offset(x: shift)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .clipped()
+                ForEach(table.columns, id: \.self) { column in
+                    Text(column.start.formatted(.dateTime.weekday(.abbreviated)))
+                        .font(M.headerFont)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(width: columnWidth, height: M.headerHeight)
+                        .overlay(alignment: .trailing) { divider(vertical: true) }
+                }
             }
-            .frame(height: M.headerHeight)
             .background(Theme.panel.background(Theme.page))
             .overlay(alignment: .bottom) { divider(vertical: false) }
             .accessibilityHidden(true)
 
-            if fixedWidth != nil {
-                // Snapshots: ImageRenderer can't draw scroll views.
-                rows(columnWidth: column)
-                    .frame(width: width, alignment: .topLeading)
-            } else {
-                ScrollView(.vertical) {
-                    rows(columnWidth: column)
-                        .padding(.bottom, M.bottomClearance)
-                }
-                .scrollIndicators(.visible)
-            }
-        }
-        .frame(width: width, alignment: .topLeading)
-        .coordinateSpace(name: "apps-grid")
-        .onPreferenceChange(GridScrollKey.self) { value in
-            if let value { cellsMinX = value }
-        }
-    }
-
-    private func rows(columnWidth: CGFloat) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                ForEach(table.rows) { row in
-                    AppNameCell(row: row)
-                        .frame(width: M.nameWidth, height: M.rowHeight, alignment: .leading)
-                        .overlay(alignment: .trailing) { divider(vertical: true) }
-                        .overlay(alignment: .bottom) { divider(vertical: false) }
-                }
-            }
-            .background(Theme.panel.background(Theme.page))
-
-            if fixedWidth != nil {
-                cells(columnWidth: columnWidth)
-            } else {
-                ScrollView(.horizontal) {
-                    cells(columnWidth: columnWidth)
-                        .background(GeometryReader { proxy in
-                            Color.clear.preference(key: GridScrollKey.self,
-                                                   value: proxy.frame(in: .named("apps-grid")).minX)
-                        })
-                }
-                .scrollIndicators(.hidden)
-            }
-        }
-    }
-
-    // MARK: Pieces
-
-    private func divider(vertical: Bool) -> some View {
-        Rectangle()
-            .fill(Color.white.opacity(0.08))
-            .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
-    }
-
-    private func dateHeader(columnWidth: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            ForEach(table.columns, id: \.self) { column in
-                VStack(spacing: 0) {
-                    Text(headerTitle(column))
-                    if table.period.kind == .month {
-                        Text(column.start.formatted(.dateTime.day()))
-                            .monospacedDigit()
-                    }
-                }
-                .font(M.headerFont)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .frame(width: columnWidth, height: M.headerHeight)
-                .overlay(alignment: .trailing) { divider(vertical: true) }
-            }
-        }
-        .fixedSize()
-    }
-
-    private func headerTitle(_ column: UsageTable<AppIdentity>.Column) -> String {
-        switch table.period.kind {
-        case .week, .month: return column.start.formatted(.dateTime.weekday(.abbreviated))
-        case .year: return column.start.formatted(.dateTime.month(.abbreviated))
-        }
-    }
-
-    private func cells(columnWidth: CGFloat) -> some View {
-        VStack(spacing: 0) {
             ForEach(table.rows) { row in
                 HStack(spacing: 0) {
+                    AppNameCell(row: row)
+                        .frame(width: M.nameWidth, height: M.rowHeight, alignment: .leading)
+                        .background(Theme.panel.background(Theme.page))
+                        .overlay(alignment: .trailing) { divider(vertical: true) }
                     ForEach(Array(zip(table.columns, row.cells).enumerated()), id: \.offset) { _, pair in
                         UsageCell(cell: pair.1, peak: table.peak)
                             .frame(width: columnWidth, height: M.rowHeight)
@@ -326,15 +338,19 @@ struct UsageGrid: View {
                 .overlay(alignment: .bottom) { divider(vertical: false) }
             }
         }
-        .fixedSize()
+        .frame(width: width, alignment: .topLeading)
+    }
+
+    private func divider(vertical: Bool) -> some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.08))
+            .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
     }
 
     private func spokenLabel(row: UsageTable<AppIdentity>.Row, column: UsageTable<AppIdentity>.Column,
                              cell: UsageTable<AppIdentity>.Cell) -> String {
         let name = row.name ?? "App"
-        let date = table.period.kind == .year
-            ? column.start.formatted(.dateTime.month(.wide).year())
-            : column.start.formatted(.dateTime.weekday(.wide).month(.wide).day())
+        let date = column.start.formatted(.dateTime.weekday(.wide).month(.wide).day())
         let value: String
         switch cell {
         case let .value(duration): value = spokenDuration(duration)
@@ -345,13 +361,48 @@ struct UsageGrid: View {
     }
 }
 
+/// An app's real icon when Screen Time gives a token, else a placeholder.
+struct AppIcon: View {
+    let key: AppIdentity
+    var size: CGFloat = 26
+
+    var body: some View {
+        Group {
+            switch key {
+            case let .token(token):
+                Label(token).labelStyle(.iconOnly).font(.system(size: size - 2))
+            case .bundleIdentifier, .name:
+                Image(systemName: "app.fill").resizable().foregroundStyle(Theme.accent)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// An app's name as Screen Time knows it.
+struct AppTitle: View {
+    let key: AppIdentity
+    let name: String?
+
+    var body: some View {
+        switch key {
+        case let .token(token):
+            Label(token).labelStyle(.titleOnly)
+        case let .bundleIdentifier(identifier):
+            Text(name ?? identifier)
+        case let .name(name):
+            Text(name)
+        }
+    }
+}
+
 struct AppNameCell: View {
     let row: UsageTable<AppIdentity>.Row
 
     var body: some View {
         HStack(spacing: 8) {
-            icon.frame(width: 26, height: 26)
-            name
+            AppIcon(key: row.key)
+            AppTitle(key: row.key, name: row.name)
                 .font(AppsGridMetrics.nameFont)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -360,28 +411,6 @@ struct AppNameCell: View {
         .padding(.horizontal, 8)
         .accessibilityElement(children: .combine)
         .accessibilityValue("\(spokenDuration(row.total)) total")
-    }
-
-    @ViewBuilder
-    private var icon: some View {
-        switch row.key {
-        case let .token(token):
-            Label(token).labelStyle(.iconOnly).font(.system(size: 24))
-        case .bundleIdentifier, .name:
-            Image(systemName: "app.fill").resizable().foregroundStyle(Theme.accent)
-        }
-    }
-
-    @ViewBuilder
-    private var name: some View {
-        switch row.key {
-        case let .token(token):
-            Label(token).labelStyle(.titleOnly)
-        case let .bundleIdentifier(identifier):
-            Text(row.name ?? identifier)
-        case let .name(name):
-            Text(name)
-        }
     }
 }
 
@@ -421,7 +450,7 @@ struct UsageCell: View {
     /// One scale for the whole grid: the same duration gets the same green.
     private var fill: Color {
         guard case let .value(duration) = cell else { return Theme.page }
-        guard duration > 0 else { return Color(uiColor: .tertiarySystemBackground).opacity(0.7) }
+        guard duration > 0 else { return Theme.neutralTile }
         let intensity = min(1, duration / max(peak, 60))
         // Brighter green for more use, still dark enough for white text.
         return Theme.accent.opacity(0.22 + 0.68 * intensity)

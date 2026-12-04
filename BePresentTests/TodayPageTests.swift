@@ -135,11 +135,16 @@ final class TodayPageTests: XCTestCase {
         let hours = DayPart.allCases.flatMap(\.hours).sorted()
         XCTAssertEqual(hours, Array(0..<24))
         XCTAssertEqual(DayPart.afternoon.hours.first, 12, "Noon belongs to Afternoon")
-        XCTAssertEqual(DayPart.night.hours, Array(0..<6), "Night is midnight to 6 AM of the displayed date")
-        XCTAssertEqual(DayPart.allCases, [.morning, .afternoon, .evening, .night], "Grid order")
-        XCTAssertEqual(DayPart.morning.range, "6 AM – 12 PM")
-        XCTAssertEqual(DayPart.evening.range, "6 PM – 12 AM")
-        XCTAssertEqual(DayPart.night.range, "12 AM – 6 AM")
+        XCTAssertEqual(DayPart.overnight.hours, Array(0..<6), "Overnight is midnight to 6 AM of the displayed date")
+        XCTAssertEqual(DayPart.allCases, [.overnight, .morning, .afternoon, .evening], "Chronological, left to right")
+        XCTAssertEqual(DayPart.overnight.title, "Overnight")
+        XCTAssertEqual(DayPart.overnight.range, "Midnight–6 AM")
+        XCTAssertEqual(DayPart.morning.range, "6 AM–Noon")
+        XCTAssertEqual(DayPart.afternoon.range, "Noon–6 PM")
+        XCTAssertEqual(DayPart.evening.range, "6 PM–Midnight")
+        for hour in 0..<24 {
+            XCTAssertTrue(DayPart(hour: hour).hours.contains(hour))
+        }
     }
 
     func testTimeOfDayTotalsMatchHourly() {
@@ -147,7 +152,7 @@ final class TodayPageTests: XCTestCase {
         let usage = sampleUsage(now: now)
         let clock = HourClock(now: now, usage: usage)
 
-        let night = clock.summary(of: .night)
+        let night = clock.summary(of: .overnight)
         XCTAssertEqual(night.phase, .completed)
         XCTAssertEqual(night.duration, 0, "Confirmed zero, not a dash")
         XCTAssertEqual(night.pickups, 0)
