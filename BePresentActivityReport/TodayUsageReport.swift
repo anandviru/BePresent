@@ -138,35 +138,50 @@ struct HourClock {
     }
 }
 
-/// The four parts of the displayed day, in grid order.
+/// The four six-hour blocks of the displayed day, in chronological (and
+/// grid) order: left to right across each row.
 enum DayPart: CaseIterable, Identifiable {
-    case morning, afternoon, evening, night
+    case overnight, morning, afternoon, evening
 
     var id: Self { self }
 
     /// Local hours, each in exactly one part: noon belongs to Afternoon and
-    /// Night is midnight to 6 AM of the displayed date.
+    /// Overnight is midnight to 6 AM of the displayed date.
     var hours: [Int] {
         switch self {
-        case .night: return Array(0..<6)
+        case .overnight: return Array(0..<6)
         case .morning: return Array(6..<12)
         case .afternoon: return Array(12..<18)
         case .evening: return Array(18..<24)
         }
     }
 
-    var title: String {
-        switch self {
-        case .morning: return "Morning"
-        case .afternoon: return "Afternoon"
-        case .evening: return "Evening"
-        case .night: return "Night"
+    /// The part a local hour (0–23) falls in.
+    init(hour: Int) {
+        switch hour {
+        case ..<6: self = .overnight
+        case ..<12: self = .morning
+        case ..<18: self = .afternoon
+        default: self = .evening
         }
     }
 
-    /// "6 AM – 12 PM"
+    var title: String {
+        switch self {
+        case .overnight: return "Overnight"
+        case .morning: return "Morning"
+        case .afternoon: return "Afternoon"
+        case .evening: return "Evening"
+        }
+    }
+
     var range: String {
-        "\(hourText(hours.first!, uppercase: true)) – \(hourText((hours.last! + 1) % 24, uppercase: true))"
+        switch self {
+        case .overnight: return "Midnight–6 AM"
+        case .morning: return "6 AM–Noon"
+        case .afternoon: return "Noon–6 PM"
+        case .evening: return "6 PM–Midnight"
+        }
     }
 }
 

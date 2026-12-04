@@ -203,7 +203,7 @@ struct RootView: View {
                 .tabItem { Label("Today", systemImage: "leaf") }
             NavigationStack { AppsView() }
                 .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
-            NavigationStack { HistoryView(tracker: tracker) }
+            NavigationStack { HistoryView() }
                 .tabItem { Label("History", systemImage: "chart.bar.xaxis") }
             NavigationStack { PickupsView() }
                 .tabItem { Label("Pickups", systemImage: "iphone") }
@@ -217,8 +217,8 @@ struct RootView: View {
     }
 }
 
-/// Start or end a self-reported manual break. This used to sit on the Today
-/// page; it lives at the top of History now that Today shows Screen Time only.
+/// Start or end a self-reported manual break. It lives in Settings now that
+/// History shows Screen Time trends.
 struct ManualBreakSection: View {
     @ObservedObject var tracker: Tracker
 
@@ -246,12 +246,12 @@ struct ManualBreakSection: View {
     }
 }
 
-struct HistoryView: View {
+/// Every recorded manual or observed break, newest first.
+struct BreakHistoryView: View {
     @ObservedObject var tracker: Tracker
 
     var body: some View {
         List {
-            ManualBreakSection(tracker: tracker)
             if tracker.state.sessions.isEmpty {
                 ContentUnavailableView("No breaks yet", systemImage: "leaf", description: Text("Your recorded breaks will appear here."))
             }
@@ -267,7 +267,7 @@ struct HistoryView: View {
                 }
             }
         }
-        .navigationTitle("History")
+        .navigationTitle("Breaks")
     }
 }
 
@@ -348,6 +348,10 @@ struct SettingsView: View {
     var body: some View {
         Form {
             DailyGoalsSection()
+            ManualBreakSection(tracker: tracker)
+            Section {
+                NavigationLink("Break history") { BreakHistoryView(tracker: tracker) }
+            }
             Section("Notifications") {
                 Toggle("Break reminders", isOn: Binding(
                     get: { tracker.state.alerts },
@@ -380,7 +384,7 @@ struct SettingsView: View {
                 Button("Clear local activity", role: .destructive) { confirmClear = true }
             }
             Section("About") {
-                Text("BePresent · 0.1 feasibility build")
+                Text("Phone Time · 0.1 feasibility build")
                 Text("No account. No analytics SDK. No background tracking guarantees.")
                     .font(.footnote).foregroundStyle(.secondary)
             }

@@ -10,6 +10,7 @@ struct PickupReportExtension: DeviceActivityReportExtension {
         CalendarPickupReport { CalendarPickupView(counts: $0) }
         TodayUsageReport { TodayPageView(usage: $0) }
         AppsUsageReport(kind: .week) { AppsGridView(content: $0) }
+        HistoryReport { HistoryPageView(data: $0) }
     }
 }
 

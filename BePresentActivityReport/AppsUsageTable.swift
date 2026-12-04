@@ -42,11 +42,13 @@ struct UsageTable<Key: Hashable> {
     /// - Parameters:
     ///   - usage: duration per app per local day start.
     ///   - coveredDays: local day starts Screen Time has data for.
+    ///   - rowLimit: keep only this many of the most-used apps.
     init(period: UsagePeriod,
          now: Date,
          usage: [Key: [Date: TimeInterval]],
          names: [Key: String],
          coveredDays: Set<Date>,
+         rowLimit: Int? = nil,
          calendar: Calendar = UsagePeriod.calendar) {
         self.period = period
         let today = calendar.startOfDay(for: now)
@@ -116,6 +118,7 @@ struct UsageTable<Key: Hashable> {
             if left != right { return left.localizedStandardCompare(right) == .orderedAscending }
             return String(describing: lhs.key) < String(describing: rhs.key)
         }
+        if let rowLimit { rows = Array(rows.prefix(rowLimit)) }
         self.rows = rows
         peak = rows.flatMap(\.cells).compactMap { cell -> TimeInterval? in
             if case let .value(value) = cell { return value }
@@ -141,4 +144,33 @@ func spokenDuration(_ duration: TimeInterval) -> String {
     formatter.allowedUnits = [.hour, .minute]
     formatter.unitsStyle = .full
     return formatter.string(from: (duration / 60).rounded(.down) * 60) ?? shortDuration(duration)
+}
+
+/// One app's share of a part of the day.
+struct PartApp<Key: Hashable>: Identifiable {
+    let key: Key
+    let name: String?
+    let duration: TimeInterval
+    var id: Key { key }
+}
+
+/// The most-used apps in each part of the day, most first, then by name.
+/// - Parameter usage: duration per app per part of the day, over the period.
+func topApps<Key: Hashable>(byPart usage: [Key: [DayPart: TimeInterval]],
+                            names: [Key: String],
+                            limit: Int = 5) -> [DayPart: [PartApp<Key>]] {
+    var result: [DayPart: [PartApp<Key>]] = [:]
+    for part in DayPart.allCases {
+        let apps = usage.compactMap { key, parts -> PartApp<Key>? in
+            guard let duration = parts[part], duration > 0 else { return nil }
+            return PartApp(key: key, name: names[key], duration: duration)
+        }
+        result[part] = Array(apps.sorted { lhs, rhs in
+            if lhs.duration != rhs.duration { return lhs.duration > rhs.duration }
+            let left = lhs.name ?? "", right = rhs.name ?? ""
+            if left != right { return left.localizedStandardCompare(right) == .orderedAscending }
+            return String(describing: lhs.key) < String(describing: rhs.key)
+        }.prefix(limit))
+    }
+    return result
 }
