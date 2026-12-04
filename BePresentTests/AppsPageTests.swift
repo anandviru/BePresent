@@ -179,7 +179,7 @@ final class AppsPageTests: XCTestCase {
 
         let thisWeek = UsagePeriod.containing(date(2026, 12, 3, 15), kind: .week, calendar: calendar)
         let thisDays = (0..<7).map { calendar.date(byAdding: .day, value: $0, to: thisWeek.start)! }
-        let current = UsageTable(period: thisWeek, now: date(2026, 12, 3, 15),
+        let current = UsageTable<AppIdentity>(period: thisWeek, now: date(2026, 12, 3, 15),
                                  usage: [.name("Safari"): [thisDays[0]: 1_800, thisDays[2]: 900]],
                                  names: [.name("Safari"): "Safari"],
                                  coveredDays: Set(thisDays[1...2]), calendar: calendar)
