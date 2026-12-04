@@ -52,7 +52,7 @@ struct AppsView: View {
     private var header: some View {
         VStack(spacing: 14) {
             Text("Time spent on Apps")
-                .font(.title.bold())
+                .font(.system(size: 27, weight: .bold))
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.top, 12)
@@ -66,7 +66,7 @@ struct AppsView: View {
                 .accessibilityLabel("Previous \(unitName)")
 
                 Text(period.label())
-                    .font(.title3.weight(.semibold).monospacedDigit())
+                    .font(.system(size: 17, weight: .semibold).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .frame(minWidth: 180)
@@ -79,7 +79,7 @@ struct AppsView: View {
                 .disabled(!period.canGoForward())
                 .accessibilityLabel("Next \(unitName)")
             }
-            .font(.title3)
+            .font(.system(size: 17, weight: .medium))
             .foregroundStyle(.primary)
             .tint(.primary)
 
@@ -90,11 +90,11 @@ struct AppsView: View {
                     } label: {
                         VStack(spacing: 6) {
                             Text(kind.title)
-                                .font(.title3)
+                                .font(.system(size: 17))
                                 .foregroundStyle(kind == period.kind ? Color.primary : Color.secondary)
                             Capsule()
                                 .fill(kind == period.kind ? Theme.accent : .clear)
-                                .frame(width: 44, height: 3)
+                                .frame(width: 52, height: 3)
                         }
                     }
                     .buttonStyle(.plain)
