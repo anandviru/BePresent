@@ -167,8 +167,8 @@ struct UsageGrid: View {
 
     @ScaledMetric(relativeTo: .body) private var rowHeight = 56.0
     @ScaledMetric(relativeTo: .body) private var headerHeight = 40.0
-    @ScaledMetric(relativeTo: .body) private var nameWidth = 112.0
-    @ScaledMetric(relativeTo: .body) private var minColumnWidth = 36.0
+    @ScaledMetric(relativeTo: .body) private var nameWidth = 122.0
+    @ScaledMetric(relativeTo: .body) private var minColumnWidth = 34.0
     @ScaledMetric(relativeTo: .body) private var dateColumnWidth = 52.0
     /// Where the cells' top-left corner sits in the scroll view.
     @State private var offset: CGPoint?
@@ -250,7 +250,7 @@ struct UsageGrid: View {
                 .overlay(alignment: .bottom) { divider(vertical: false) }
                 .accessibilityHidden(true)
         }
-        .frame(width: width)
+        .frame(width: width, alignment: .topLeading)
         .clipped()
     }
 
@@ -342,11 +342,12 @@ struct AppNameCell: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            icon.frame(width: 28, height: 28)
+            icon.frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 1) {
                 name
                     .font(.subheadline)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .truncationMode(.tail)
                 Text(shortDuration(row.total))
                     .font(.caption.monospacedDigit())
@@ -354,7 +355,7 @@ struct AppNameCell: View {
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .accessibilityElement(children: .combine)
         .accessibilityValue("\(spokenDuration(row.total)) total")
     }
@@ -363,7 +364,7 @@ struct AppNameCell: View {
     private var icon: some View {
         switch row.key {
         case let .token(token):
-            Label(token).labelStyle(.iconOnly).font(.system(size: 26))
+            Label(token).labelStyle(.iconOnly).font(.system(size: 22))
         case .bundleIdentifier, .name:
             Image(systemName: "app.fill").resizable().foregroundStyle(Theme.accent)
         }
@@ -412,8 +413,9 @@ struct UsageCell: View {
     /// One scale for the whole grid: the same duration gets the same green.
     private var fill: Color {
         guard case let .value(duration) = cell else { return Theme.page }
-        guard duration > 0 else { return Theme.neutralTile.opacity(0.6) }
+        guard duration > 0 else { return Color(uiColor: .tertiarySystemBackground).opacity(0.7) }
         let intensity = min(1, duration / max(peak, 60))
-        return Theme.accent.opacity(0.16 + 0.6 * intensity)
+        // Brighter green for more use, still dark enough for white text.
+        return Theme.accent.opacity(0.22 + 0.68 * intensity)
     }
 }
