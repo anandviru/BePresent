@@ -155,25 +155,38 @@ struct AppsMessage: View {
     }
 }
 
-private struct GridOffsetKey: PreferenceKey {
-    static let defaultValue = CGPoint.zero
-    static func reduce(value: inout CGPoint, nextValue: () -> CGPoint) { value = nextValue() }
+/// Sizes from the approved Apps mockup. They are fixed (not Dynamic Type) so
+/// the seven-day week always fits beside the app column.
+enum AppsGridMetrics {
+    static let nameWidth: CGFloat = 118
+    static let rowHeight: CGFloat = 50
+    static let headerHeight: CGFloat = 36
+    static let minColumnWidth: CGFloat = 36
+    static let dateColumnWidth: CGFloat = 48
+    static let headerFont = Font.system(size: 13)
+    static let nameFont = Font.system(size: 13)
+    static let cellFont = Font.system(size: 14).monospacedDigit()
+    static let bottomClearance: CGFloat = 40
 }
 
+private struct GridScrollKey: PreferenceKey {
+    // nil means "not measured", so views that don't report can't reset it.
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
+}
+
+/// App column on the left, date header on top, cells beneath. Names and cells
+/// share one vertical scroll view, so rows always line up. Cells scroll
+/// sideways (Monthly, Yearly) under a header that follows them.
 struct UsageGrid: View {
     let table: UsageTable<AppIdentity>
     /// Pins the layout width for snapshots; nil measures the screen.
     var fixedWidth: CGFloat?
 
-    @ScaledMetric(relativeTo: .body) private var rowHeight = 56.0
-    @ScaledMetric(relativeTo: .body) private var headerHeight = 40.0
-    @ScaledMetric(relativeTo: .body) private var nameWidth = 122.0
-    @ScaledMetric(relativeTo: .body) private var minColumnWidth = 36.0
-    @ScaledMetric(relativeTo: .body) private var dateColumnWidth = 52.0
-    /// Where the cells' top-left corner sits in the scroll view.
-    @State private var offset: CGPoint?
+    /// Where the cells' leading edge sits relative to the grid.
+    @State private var cellsMinX: CGFloat?
 
-    private let bottomClearance: CGFloat = 40
+    private typealias M = AppsGridMetrics
 
     var body: some View {
         if let fixedWidth {
@@ -183,75 +196,82 @@ struct UsageGrid: View {
         }
     }
 
-    private func columnWidth(for width: CGFloat, names: CGFloat) -> CGFloat {
+    private func columnWidth(for width: CGFloat) -> CGFloat {
         switch table.period.kind {
         case .week:
-            // Fit all seven days when they stay readable; otherwise scroll.
-            return max(minColumnWidth, ((width - names) / 7).rounded(.down))
+            return max(M.minColumnWidth, ((width - M.nameWidth) / 7).rounded(.down))
         case .month, .year:
-            return dateColumnWidth
+            return M.dateColumnWidth
         }
     }
 
     private func grid(width: CGFloat) -> some View {
-        let names = min(nameWidth, width * 0.45)
-        let column = columnWidth(for: width, names: names)
-        let contentWidth = CGFloat(table.columns.count) * column
-        let contentHeight = CGFloat(table.rows.count) * rowHeight
-        let offset = self.offset ?? CGPoint(x: names, y: headerHeight)
+        let column = columnWidth(for: width)
+        let shift = (cellsMinX ?? M.nameWidth) - M.nameWidth
 
-        return ZStack(alignment: .topLeading) {
+        return VStack(spacing: 0) {
+            // Header row, outside the vertical scroll so it stays visible.
+            HStack(spacing: 0) {
+                Text("App")
+                    .font(M.headerFont)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 12)
+                    .frame(width: M.nameWidth, height: M.headerHeight, alignment: .leading)
+                    .overlay(alignment: .trailing) { divider(vertical: true) }
+                dateHeader(columnWidth: column)
+                    .offset(x: shift)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .clipped()
+            }
+            .frame(height: M.headerHeight)
+            .background(Theme.panel.background(Theme.page))
+            .overlay(alignment: .bottom) { divider(vertical: false) }
+            .accessibilityHidden(true)
+
             if fixedWidth != nil {
                 // Snapshots: ImageRenderer can't draw scroll views.
-                cells(columnWidth: column)
-                    .frame(width: contentWidth, height: contentHeight, alignment: .topLeading)
-                    .padding(.leading, names)
-                    .padding(.top, headerHeight)
+                rows(columnWidth: column)
+                    .frame(width: width, alignment: .topLeading)
             } else {
-                ScrollView([.horizontal, .vertical]) {
-                    cells(columnWidth: column)
-                        .frame(width: contentWidth, height: contentHeight, alignment: .topLeading)
-                        .background(GeometryReader { proxy in
-                            Color.clear.preference(key: GridOffsetKey.self,
-                                                   value: proxy.frame(in: .named("apps-grid")).origin)
-                        })
-                        .padding(.leading, names)
-                        .padding(.top, headerHeight)
-                        .padding(.bottom, bottomClearance)
+                ScrollView(.vertical) {
+                    rows(columnWidth: column)
+                        .padding(.bottom, M.bottomClearance)
                 }
-                .coordinateSpace(name: "apps-grid")
                 .scrollIndicators(.visible)
-                .onPreferenceChange(GridOffsetKey.self) { self.offset = $0 }
             }
-
-            // Pinned app column, following vertical scrolling only. The
-            // overlays let touches through so swipes always scroll the grid.
-            appColumn(width: names)
-                .offset(y: offset.y)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .clipped()
-                .allowsHitTesting(false)
-
-            // Pinned date header, following horizontal scrolling only.
-            dateHeader(columnWidth: column)
-                .offset(x: offset.x)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .clipped()
-                .allowsHitTesting(false)
-
-            // Corner.
-            Text("App")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .padding(.leading, 12)
-                .frame(width: names, height: headerHeight, alignment: .leading)
-                .background(Theme.panel.background(Theme.page))
-                .overlay(alignment: .trailing) { divider(vertical: true) }
-                .overlay(alignment: .bottom) { divider(vertical: false) }
-                .accessibilityHidden(true)
         }
         .frame(width: width, alignment: .topLeading)
-        .clipped()
+        .coordinateSpace(name: "apps-grid")
+        .onPreferenceChange(GridScrollKey.self) { value in
+            if let value { cellsMinX = value }
+        }
+    }
+
+    private func rows(columnWidth: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                ForEach(table.rows) { row in
+                    AppNameCell(row: row)
+                        .frame(width: M.nameWidth, height: M.rowHeight, alignment: .leading)
+                        .overlay(alignment: .trailing) { divider(vertical: true) }
+                        .overlay(alignment: .bottom) { divider(vertical: false) }
+                }
+            }
+            .background(Theme.panel.background(Theme.page))
+
+            if fixedWidth != nil {
+                cells(columnWidth: columnWidth)
+            } else {
+                ScrollView(.horizontal) {
+                    cells(columnWidth: columnWidth)
+                        .background(GeometryReader { proxy in
+                            Color.clear.preference(key: GridScrollKey.self,
+                                                   value: proxy.frame(in: .named("apps-grid")).minX)
+                        })
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
     }
 
     // MARK: Pieces
@@ -267,22 +287,20 @@ struct UsageGrid: View {
             ForEach(table.columns, id: \.self) { column in
                 VStack(spacing: 0) {
                     Text(headerTitle(column))
-                        .font(.subheadline)
                     if table.period.kind == .month {
                         Text(column.start.formatted(.dateTime.day()))
-                            .font(.caption2.monospacedDigit())
+                            .monospacedDigit()
                     }
                 }
+                .font(M.headerFont)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .frame(width: columnWidth, height: headerHeight)
+                .frame(width: columnWidth, height: M.headerHeight)
                 .overlay(alignment: .trailing) { divider(vertical: true) }
             }
         }
-        .background(Theme.panel.background(Theme.page))
-        .overlay(alignment: .bottom) { divider(vertical: false) }
-        .accessibilityHidden(true)
+        .fixedSize()
     }
 
     private func headerTitle(_ column: UsageTable<AppIdentity>.Column) -> String {
@@ -292,25 +310,13 @@ struct UsageGrid: View {
         }
     }
 
-    private func appColumn(width: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            ForEach(table.rows) { row in
-                AppNameCell(row: row)
-                    .frame(width: width, height: rowHeight, alignment: .leading)
-                    .background(Theme.panel.background(Theme.page))
-                    .overlay(alignment: .trailing) { divider(vertical: true) }
-                    .overlay(alignment: .bottom) { divider(vertical: false) }
-            }
-        }
-    }
-
     private func cells(columnWidth: CGFloat) -> some View {
         VStack(spacing: 0) {
             ForEach(table.rows) { row in
                 HStack(spacing: 0) {
                     ForEach(Array(zip(table.columns, row.cells).enumerated()), id: \.offset) { _, pair in
                         UsageCell(cell: pair.1, peak: table.peak)
-                            .frame(width: columnWidth, height: rowHeight)
+                            .frame(width: columnWidth, height: M.rowHeight)
                             .overlay(alignment: .trailing) { divider(vertical: true) }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(spokenLabel(row: row, column: pair.0, cell: pair.1))
@@ -319,6 +325,7 @@ struct UsageGrid: View {
                 .overlay(alignment: .bottom) { divider(vertical: false) }
             }
         }
+        .fixedSize()
     }
 
     private func spokenLabel(row: UsageTable<AppIdentity>.Row, column: UsageTable<AppIdentity>.Column,
@@ -342,18 +349,12 @@ struct AppNameCell: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            icon.frame(width: 24, height: 24)
-            VStack(alignment: .leading, spacing: 1) {
-                name
-                    .font(.subheadline)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .truncationMode(.tail)
-                Text(shortDuration(row.total))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
+            icon.frame(width: 26, height: 26)
+            name
+                .font(AppsGridMetrics.nameFont)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
         }
         .padding(.horizontal, 8)
         .accessibilityElement(children: .combine)
@@ -364,7 +365,7 @@ struct AppNameCell: View {
     private var icon: some View {
         switch row.key {
         case let .token(token):
-            Label(token).labelStyle(.iconOnly).font(.system(size: 22))
+            Label(token).labelStyle(.iconOnly).font(.system(size: 24))
         case .bundleIdentifier, .name:
             Image(systemName: "app.fill").resizable().foregroundStyle(Theme.accent)
         }
@@ -405,11 +406,11 @@ struct UsageCell: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
-                .font(.subheadline.monospacedDigit())
+                .font(AppsGridMetrics.cellFont)
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 2)
             case .unavailable:
-                Text("–").foregroundStyle(.secondary)
+                Text("–").font(AppsGridMetrics.cellFont).foregroundStyle(.secondary)
             case .future:
                 EmptyView()
             }
