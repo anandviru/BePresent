@@ -168,7 +168,7 @@ struct UsageGrid: View {
     @ScaledMetric(relativeTo: .body) private var rowHeight = 56.0
     @ScaledMetric(relativeTo: .body) private var headerHeight = 40.0
     @ScaledMetric(relativeTo: .body) private var nameWidth = 122.0
-    @ScaledMetric(relativeTo: .body) private var minColumnWidth = 34.0
+    @ScaledMetric(relativeTo: .body) private var minColumnWidth = 36.0
     @ScaledMetric(relativeTo: .body) private var dateColumnWidth = 52.0
     /// Where the cells' top-left corner sits in the scroll view.
     @State private var offset: CGPoint?
@@ -394,10 +394,16 @@ struct UsageCell: View {
             case let .value(duration):
                 ViewThatFits(in: .horizontal) {
                     Text(shortDuration(duration))
-                    VStack(spacing: 0) {
-                        Text(shortDuration(TimeInterval(Int(duration / 3_600) * 3_600)))
-                        Text("\(Int(duration / 60) % 60)m")
+                    // "1h 15m" can stack as "1h" over "15m".
+                    if duration >= 3_600 && Int(duration / 60) % 60 > 0 {
+                        VStack(spacing: 0) {
+                            Text("\(Int(duration / 3_600))h")
+                            Text("\(Int(duration / 60) % 60)m")
+                        }
                     }
+                    Text(shortDuration(duration))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                 }
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.primary)
