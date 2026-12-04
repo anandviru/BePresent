@@ -40,7 +40,10 @@ struct TodayScreenTimeView: View {
                     ProgressView()
                         .padding(.top, 80)
                         .accessibilityHidden(true)
-                    DeviceActivityReport(.todayUsage, filter: DeviceActivityFilter(segment: .hourly(during: day)))
+                    // Today plus the 7 full days before it, for the busiest-hour card.
+                    let start = calendar.date(byAdding: .day, value: -7, to: day.start) ?? day.start
+                    DeviceActivityReport(.todayUsage, filter: DeviceActivityFilter(
+                        segment: .hourly(during: DateInterval(start: start, end: day.end))))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .id(ReportKey(hour: hour.start, reload: foregroundReloads,

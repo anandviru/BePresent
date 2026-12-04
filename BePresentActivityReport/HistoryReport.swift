@@ -1,3 +1,4 @@
+import Charts
 import DeviceActivity
 import SwiftUI
 
@@ -16,7 +17,7 @@ struct HistoryReport: DeviceActivityReportScene {
             for await segment in device.activitySegments {
                 hours.append(HourEntry(start: segment.dateInterval.start,
                                        duration: segment.totalActivityDuration,
-                                       // Same pickup count as Today and the Pickups tab.
+                                       // Same pickup count as Today.
                                        pickups: await pickups(in: segment)))
             }
         }
@@ -62,6 +63,7 @@ struct HistoryData {
     private let covered: Set<Date>
     private let partDurations: [Date: [DayPart: TimeInterval]]
     private let partPickups: [Date: [DayPart: Int]]
+    private let hourPickups: [Date: [Int: Int]]
 
     init(now: Date, hours: [HourEntry], lastUpdated: Date?,
          screenTimeGoal: TimeInterval? = nil, pickupGoal: Int? = nil,
@@ -87,11 +89,14 @@ struct HistoryData {
         var pickupCounts: [Date: Int] = [:]
         var partDurations: [Date: [DayPart: TimeInterval]] = [:]
         var partPickups: [Date: [DayPart: Int]] = [:]
+        var hourPickups: [Date: [Int: Int]] = [:]
         var segmentDays = Set<Date>()
         for entry in hours {
             let day = calendar.startOfDay(for: entry.start)
             guard day >= weeks[0].start, day <= today, entry.start <= now else { continue }
-            let part = DayPart(hour: calendar.component(.hour, from: entry.start))
+            let hour = calendar.component(.hour, from: entry.start)
+            let part = DayPart(hour: hour)
+            hourPickups[day, default: [:]][hour, default: 0] += entry.pickups
             segmentDays.insert(day)
             durations[day, default: 0] += entry.duration
             pickupCounts[day, default: 0] += entry.pickups
@@ -115,6 +120,22 @@ struct HistoryData {
         self.covered = covered
         self.partDurations = partDurations
         self.partPickups = partPickups
+        self.hourPickups = hourPickups
+    }
+
+    /// Busiest pickup hour over the full days with data.
+    var busiestHour: BusiestHour {
+        let full = completedDays()
+        var totals: [Int: Int] = [:]
+        for day in full {
+            for (hour, count) in hourPickups[day] ?? [:] { totals[hour, default: 0] += count }
+        }
+        return BusiestHour(hourPickups: totals, dayCount: full.count)
+    }
+
+    /// The last 7 days, ending today.
+    var recentDays: [Date] {
+        Array(days.filter { $0 <= today }.suffix(7))
     }
 
     var hasData: Bool { !covered.isEmpty }
@@ -192,14 +213,27 @@ struct HistoryPageContent: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            section("Daily usage", subtitle: rangeLabel) { calendarGrid }
+            BusiestHourCard(busiest: data.busiestHour,
+                            caption: "Daily average for this hour over the past 4 weeks, full days only.")
             section("Weekly averages", subtitle: "Per day, full days only") { weekRows }
+            section("Last 7 days", subtitle: "Pickups each day, including today so far") {
+                PickupWeekChart(days: data.recentDays, counts: recentCounts)
+            }
+            section("Daily usage", subtitle: rangeLabel) { calendarGrid }
             section("Time of day", subtitle: "Average per day") { partGrid }
         }
         .padding(.horizontal, Theme.pagePadding)
         .padding(.top, 12)
         // Room for the last section above the tab bar.
         .padding(.bottom, 40)
+    }
+
+    private var recentCounts: [Date: Int] {
+        var counts: [Date: Int] = [:]
+        for day in data.recentDays {
+            if case let .value(_, pickups) = data.day(day) { counts[day] = pickups }
+        }
+        return counts
     }
 
     private var rangeLabel: String {
@@ -465,5 +499,60 @@ struct WeekRow: View {
             return "\(start)–\(last.formatted(.dateTime.day()))"
         }
         return "\(start) – \(last.formatted(.dateTime.month(.abbreviated).day()))"
+    }
+}
+
+/// Pickups for each of the last 7 days as bars, busiest day highlighted.
+/// Moved from the old Pickups tab.
+struct PickupWeekChart: View {
+    let days: [Date]
+    /// Pickups per day; a missing day has no Screen Time data.
+    let counts: [Date: Int]
+
+    var body: some View {
+        let highest = days.compactMap { counts[$0] }.max() ?? 0
+        let busiest = days.filter { highest > 0 && counts[$0] == highest }
+
+        VStack(alignment: .leading, spacing: 10) {
+            if let latest = busiest.last {
+                Text("Peak: \(latest.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())) · \(pickupText(highest))")
+                    .font(.subheadline.weight(.semibold))
+                if busiest.count > 1 {
+                    Text("\(busiest.count) days tied for the most pickups.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(counts.isEmpty ? "No daily data yet" : "No pickups recorded")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Chart(days, id: \.self) { day in
+                let count = counts[day]
+                BarMark(
+                    x: .value("Day", day.formatted(.dateTime.weekday(.abbreviated))),
+                    y: .value("Pickups", count ?? 0)
+                )
+                .foregroundStyle(busiest.contains(day) ? Theme.accent : Theme.accent.opacity(0.45))
+                .cornerRadius(4)
+                .annotation(position: .top, spacing: 2) {
+                    if let count {
+                        Text(count.formatted())
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month().day()))
+                .accessibilityValue(count.map { pickupText($0) } ?? "No data")
+            }
+            .chartYScale(domain: 0...max(1, Double(highest) * 1.15))
+            .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
+            .frame(height: 150)
+            Text("A blank day has no data.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .background(Theme.neutralTile, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }

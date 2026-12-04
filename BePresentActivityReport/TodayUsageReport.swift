@@ -11,19 +11,30 @@ struct TodayUsageReport: DeviceActivityReportScene {
         let dayStart = calendar.startOfDay(for: now)
         var hours: [Int: TimeInterval] = [:]
         var hourPickups: [Int: Int] = [:]
+        // Pickups per hour of the day over the 7 full days before today, for
+        // the busiest-hour card. The host asks for those days too.
+        var weekPickups: [Int: Int] = [:]
+        var weekDays = Set<Date>()
+        let weekStart = calendar.date(byAdding: .day, value: -BusiestHour.dayCount, to: dayStart) ?? dayStart
         var lastUpdated: Date?
 
         for await device in data {
             lastUpdated = max(lastUpdated ?? device.lastUpdatedDate, device.lastUpdatedDate)
             for await segment in device.activitySegments {
                 let start = segment.dateInterval.start
-                guard start >= dayStart, start <= now else { continue }
+                guard start <= now else { continue }
                 // Hourly segments start on the hour, so each one lands in
                 // exactly one hour (and one part of the day).
                 let hour = calendar.component(.hour, from: start)
-                hours[hour, default: 0] += segment.totalActivityDuration
-                // Same pickup calculation as the ring and the Pickups tab.
-                hourPickups[hour, default: 0] += await pickups(in: segment)
+                // Same pickup calculation as the rings and History.
+                let count = await pickups(in: segment)
+                if start >= dayStart {
+                    hours[hour, default: 0] += segment.totalActivityDuration
+                    hourPickups[hour, default: 0] += count
+                } else if start >= weekStart {
+                    weekPickups[hour, default: 0] += count
+                    weekDays.insert(calendar.startOfDay(for: start))
+                }
             }
         }
 
@@ -35,13 +46,14 @@ struct TodayUsageReport: DeviceActivityReportScene {
             hours: hours,
             hourPickups: hourPickups,
             lastUpdated: lastUpdated,
+            busiestHour: BusiestHour(hourPickups: weekPickups, dayCount: weekDays.count),
             screenTimeGoal: screenGoal > 0 ? TimeInterval(screenGoal * 60) : nil,
             pickupGoal: pickupGoal > 0 ? pickupGoal : nil
         )
     }
 }
 
-/// Pickups in one Screen Time segment. The Pickups tab and the Today page both
+/// Pickups in one Screen Time segment. Today and History both
 /// count with this so their numbers agree.
 func pickups(in segment: DeviceActivityData.ActivitySegment) async -> Int {
     var count = segment.totalPickupsWithoutApplicationActivity
@@ -61,6 +73,8 @@ struct TodayUsage {
     let hourPickups: [Int: Int]
     /// When Screen Time last updated this device's data.
     let lastUpdated: Date?
+    /// Busiest pickup hour over the 7 full days before today.
+    var busiestHour = BusiestHour(hourPickups: [:], dayCount: 0)
     /// Daily goals from Settings; nil when unset.
     var screenTimeGoal: TimeInterval?
     var pickupGoal: Int?
@@ -213,6 +227,9 @@ struct TodayPageView: View {
 }
 
 struct TodayPageContent: View {
+    /// Time of day comes first, then Hourly.
+    static let defaultMode = BreakdownMode.timeOfDay
+
     let usage: TodayUsage
     /// Pins the clock for snapshots and tests; nil follows the device clock.
     var fixedNow: Date?
@@ -221,7 +238,7 @@ struct TodayPageContent: View {
     @State private var selectedHour: Int?
     @State private var mode: BreakdownMode
 
-    init(usage: TodayUsage, fixedNow: Date? = nil, initialSelection: Int? = nil, initialMode: BreakdownMode = .hourly) {
+    init(usage: TodayUsage, fixedNow: Date? = nil, initialSelection: Int? = nil, initialMode: BreakdownMode = TodayPageContent.defaultMode) {
         self.usage = usage
         self.fixedNow = fixedNow
         _selectedHour = State(initialValue: initialSelection)
@@ -231,6 +248,8 @@ struct TodayPageContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             ringsPanel
+            BusiestHourCard(busiest: usage.busiestHour,
+                            caption: "Daily average for this hour over the last 7 full days.")
             Text("Usage breakdown")
                 .font(.title2.weight(.bold))
                 .accessibilityAddTraits(.isHeader)
@@ -347,8 +366,8 @@ struct BreakdownPicker: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            option("Hourly", .hourly)
             option("Time of day", .timeOfDay)
+            option("Hourly", .hourly)
         }
         .padding(4)
         .background(Theme.neutralTile, in: Capsule())
@@ -582,4 +601,73 @@ func pickupText(_ count: Int) -> String {
 /// "16 min" under an hour, "3h 24m" from an hour.
 func partDuration(_ duration: TimeInterval) -> String {
     duration < 3_600 ? usageMinutes(duration) : compactDuration(duration)
+}
+
+// MARK: - Busiest hour
+
+/// The hour of the day with the most pickups, on average, over some days.
+struct BusiestHour: Equatable {
+    /// Full days the Today card looks back over.
+    static let dayCount = 7
+
+    /// Pickups per hour of the day (0–23), summed over `dayCount` days.
+    let hourPickups: [Int: Int]
+    /// Days with data the sums cover.
+    let dayCount: Int
+
+    /// The busiest hours, earliest first; more than one when tied. Empty
+    /// without data or without any pickups.
+    var hours: [Int] {
+        let highest = hourPickups.values.max() ?? 0
+        guard highest > 0 else { return [] }
+        return (0..<24).filter { hourPickups[$0] == highest }
+    }
+
+    /// Average pickups a day in the busiest hour.
+    var averagePerDay: Int? {
+        guard let hour = hours.first, dayCount > 0 else { return nil }
+        return Int((Double(hourPickups[hour] ?? 0) / Double(dayCount)).rounded())
+    }
+}
+
+/// "Busiest hour: 8 AM–9 AM · 6 pickups a day", as a dark card.
+struct BusiestHourCard: View {
+    let busiest: BusiestHour
+    let caption: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Busiest hour")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            if let hour = busiest.hours.first, let average = busiest.averagePerDay {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("\(hourText(hour, uppercase: true))–\(hourText((hour + 1) % 24, uppercase: true))")
+                        .font(.title2.weight(.bold).monospacedDigit())
+                    Text("\(pickupText(average)) a day")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                if busiest.hours.count > 1 {
+                    Text("\(busiest.hours.count) hours tied for the most pickups.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(busiest.dayCount == 0 ? "No hourly data yet" : "No pickups recorded")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Text(caption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
 }
