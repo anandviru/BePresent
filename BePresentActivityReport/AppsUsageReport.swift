@@ -170,8 +170,9 @@ enum AppsGridMetrics {
 }
 
 private struct GridScrollKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+    // nil means "not measured", so views that don't report can't reset it.
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
 }
 
 /// App column on the left, date header on top, cells beneath. Names and cells
@@ -230,6 +231,7 @@ struct UsageGrid: View {
             if fixedWidth != nil {
                 // Snapshots: ImageRenderer can't draw scroll views.
                 rows(columnWidth: column)
+                    .frame(width: width, alignment: .topLeading)
             } else {
                 ScrollView(.vertical) {
                     rows(columnWidth: column)
@@ -240,7 +242,9 @@ struct UsageGrid: View {
         }
         .frame(width: width, alignment: .topLeading)
         .coordinateSpace(name: "apps-grid")
-        .onPreferenceChange(GridScrollKey.self) { cellsMinX = $0 }
+        .onPreferenceChange(GridScrollKey.self) { value in
+            if let value { cellsMinX = value }
+        }
     }
 
     private func rows(columnWidth: CGFloat) -> some View {
