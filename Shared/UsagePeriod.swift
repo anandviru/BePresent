@@ -1,5 +1,6 @@
 import DeviceActivity
 import Foundation
+import SwiftUI
 
 extension DeviceActivityReport.Context {
     static let appsWeek = Self("BePresent Apps Week")
