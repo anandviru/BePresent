@@ -75,27 +75,45 @@ struct HourSessions: Equatable {
         self.scrolls = scrolls
     }
 
+    /// What a quick check is assumed to take when sharing out an hour.
+    static let checkLength: TimeInterval = 45
+
     init?(hour: Int, pickups: Int, duration: TimeInterval, longest: TimeInterval?) {
         guard pickups > 0 else { return nil }
         self.hour = hour
-        var scrolls: [TimeInterval] = []
-        var remainingPickups = pickups
-        var remainingTime = duration
-        if let longest, longest >= Self.scrollMinimum {
-            scrolls.append(min(longest, duration))
-            remainingPickups -= 1
-            remainingTime = max(0, duration - longest)
+        // No session reached 2 minutes: every pickup was a quick check.
+        if let longest, longest < Self.scrollMinimum {
+            checks = pickups
+            scrolls = []
+            return
         }
-        var checks = remainingPickups
-        if remainingPickups > 0 {
-            let average = remainingTime / Double(remainingPickups)
-            if average >= Self.scrollMinimum {
-                scrolls += Array(repeating: average, count: remainingPickups)
-                checks = 0
+        guard let longest else {
+            // Unknown longest session: share the time out evenly.
+            let average = duration / Double(pickups)
+            checks = average >= Self.scrollMinimum ? 0 : pickups
+            scrolls = average >= Self.scrollMinimum ? Array(repeating: average, count: pickups) : []
+            return
+        }
+        // The longest session is exact. The other pickups are as few
+        // scrolls as the leftover time needs (none longer than the longest),
+        // and quick checks of about 45 seconds.
+        var result = [min(longest, duration)]
+        let others = pickups - 1
+        let leftover = max(0, duration - longest)
+        var scrollCount = 0
+        if others > 0 {
+            let needed = (leftover - Double(others) * Self.checkLength) / max(1, longest - Self.checkLength)
+            let count = min(others, max(0, Int(needed.rounded(.up))))
+            if count > 0 {
+                let length = (leftover - Double(others - count) * Self.checkLength) / Double(count)
+                if length >= Self.scrollMinimum {
+                    result += Array(repeating: min(length, longest), count: count)
+                    scrollCount = count
+                }
             }
         }
-        self.checks = checks
-        self.scrolls = scrolls.sorted(by: >)
+        checks = others - scrollCount
+        scrolls = result.sorted(by: >)
     }
 
     var pickups: Int { checks + scrolls.count }

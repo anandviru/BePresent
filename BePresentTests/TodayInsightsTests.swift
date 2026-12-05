@@ -34,6 +34,12 @@ final class TodayInsightsTests: XCTestCase {
         XCTAssertEqual(allScrolls.checks, 0)
         XCTAssertEqual(allScrolls.pickups, 3)
 
+        // 4 pickups, 16 minutes, longest 9: one more scroll (about 6m), 2 checks.
+        let busy = try XCTUnwrap(HourSessions(hour: 8, pickups: 4, duration: 16 * 60, longest: 9 * 60))
+        XCTAssertEqual(busy.checks, 2)
+        XCTAssertEqual(busy.scrolls.count, 2)
+        XCTAssertEqual(busy.scrolls[1], 16 * 60 - 9 * 60 - 90, accuracy: 0.001)
+
         XCTAssertNil(HourSessions(hour: 12, pickups: 0, duration: 600, longest: 600), "No pickup, nothing to split")
     }
 
@@ -61,7 +67,7 @@ final class TodayInsightsTests: XCTestCase {
 
     /// Hours of a usual day: (hour, minutes, pickups, longest minutes, first pickup minute).
     private let day: [(Int, Int, Int, Int, Int)] = [
-        (7, 8, 3, 0, 12), (8, 16, 4, 9, 5), (9, 4, 2, 0, 30), (10, 21, 4, 12, 0), (11, 21, 3, 11, 10),
+        (7, 3, 3, 1, 12), (8, 16, 4, 9, 5), (9, 2, 2, 1, 30), (10, 21, 4, 12, 0), (11, 21, 3, 11, 10),
         (12, 36, 3, 16, 2), (14, 18, 5, 12, 30), (18, 30, 4, 15, 0), (20, 40, 5, 20, 0),
     ]
 
