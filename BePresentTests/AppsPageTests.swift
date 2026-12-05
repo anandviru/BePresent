@@ -218,7 +218,7 @@ final class AppsPageTests: XCTestCase {
         for (name, parts) in partMinutes {
             partUsage[.name(name)] = parts.mapValues { TimeInterval($0 * 60) }
         }
-        let weekContent = AppsWeek(table: weekTable, parts: topApps(byPart: partUsage, names: names),
+        let weekContent = AppsWeek(table: weekTable, parts: topApps(byPart: partUsage, names: names, limit: AppsWeek.topCount),
                                    now: date(2026, 12, 4))
         try snapshot("apps-week-dark", week: weekContent, width: 390, size: .large, scheme: .dark)
         try snapshot("apps-week-compact-dark", week: weekContent, width: 375, size: .large, scheme: .dark)
