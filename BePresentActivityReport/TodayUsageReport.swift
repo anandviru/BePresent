@@ -266,12 +266,10 @@ struct TodayPageContent: View {
         VStack(alignment: .leading, spacing: 20) {
             ringsPanel
             if let history = usage.history {
-                FocusScoreCard(data: history, scope: .yesterday)
-                TodayRhythmCard(data: history)
-                SessionStyleCard(data: history, scope: .today)
-                LateNightCard(data: history)
+                TodayHabitTiles(usage: usage, data: history)
             }
-            PickupPatternCard(pattern: usage.pickupPattern)
+            BusiestHourTodayCard(usage: usage)
+            ChecksScrollsCard(data: usage.history?.checksAndScrolls)
             Text("Usage breakdown")
                 .font(.title2.weight(.bold))
                 .accessibilityAddTraits(.isHeader)
@@ -298,13 +296,15 @@ struct TodayPageContent: View {
             value: usage.hasData ? compactDuration(usage.total) : nil,
             label: "Screen time",
             state: GoalRingState(actual: usage.total, goal: usage.screenTimeGoal),
-            spokenValue: usage.hasData ? usageDuration(usage.total) + " today" : nil
+            spokenValue: usage.hasData ? usageDuration(usage.total) + " today" : nil,
+            diameter: 132
         )
         let pickups = GoalRing(
             value: usage.pickups.map { $0.formatted() },
             label: "Pickups",
             state: GoalRingState(actual: Double(usage.pickups ?? 0), goal: usage.pickupGoal.map(Double.init)),
-            spokenValue: usage.pickups.map { "\($0.formatted()) today" }
+            spokenValue: usage.pickups.map { "\($0.formatted()) today" },
+            diameter: 132
         )
         return VStack(spacing: 16) {
             Group {
@@ -314,8 +314,8 @@ struct TodayPageContent: View {
                     HStack(alignment: .top, spacing: 20) { screenTime; pickups }
                 }
             }
-            if let trend = usage.history?.weekTrend {
-                WeekTrendPill(trend: trend)
+            if let history = usage.history, let pace = history.usualPace {
+                UsualPacePill(pace: pace, calendar: history.calendar)
             }
         }
         .frame(maxWidth: .infinity)
@@ -432,6 +432,8 @@ struct GoalRing: View {
     let label: LocalizedStringKey
     let state: GoalRingState
     let spokenValue: String?
+    /// Largest the ring grows; Today's are bigger than History's.
+    var diameter: CGFloat = 104
 
     private let lineWidth: CGFloat = 2
 
@@ -447,7 +449,7 @@ struct GoalRing: View {
                         .rotationEffect(.degrees(-90))
                 }
                 Text(value ?? "–")
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.system(size: diameter >= 120 ? 32 : 26, weight: .semibold))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.4)
@@ -455,7 +457,7 @@ struct GoalRing: View {
                     .padding(.horizontal, 12)
             }
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 104)
+            .frame(maxWidth: diameter)
             Text(label)
                 .font(.body)
                 .foregroundStyle(.secondary)
