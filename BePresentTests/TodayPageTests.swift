@@ -228,6 +228,18 @@ final class TodayPageTests: XCTestCase {
         try snapshot("compact-9am-selected-dark", usage: base, now: now, width: 375, size: .large, scheme: .dark,
                      selection: 9, mode: .hourly)
         try snapshot("hourly-dark", usage: base, now: now, width: 375, size: .large, scheme: .dark, mode: .hourly)
+        var withCalendar = base
+        withCalendar.history = HistoryData(
+            now: now,
+            hours: (1...20).flatMap { daysBack -> [HourEntry] in
+                let day = calendar.date(byAdding: .day, value: -daysBack, to: dayStart)!
+                return [9, 13, 20].map { hour in
+                    HourEntry(start: calendar.date(byAdding: .hour, value: hour, to: day)!,
+                              duration: Double(20 + (daysBack * 7) % 50) * 60, pickups: 4)
+                }
+            },
+            lastUpdated: now, screenTimeGoal: 3 * 3600)
+        try snapshot("today-with-calendar-dark", usage: withCalendar, now: now, width: 390, size: .large, scheme: .dark)
         try snapshot("over-and-at-limit-dark",
                      usage: sampleUsage(now: now, screenGoal: 130, pickupGoal: 20, pickups: 24),
                      now: now, width: 375, size: .large, scheme: .dark)

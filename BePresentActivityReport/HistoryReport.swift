@@ -196,13 +196,9 @@ struct HistoryPageView: View {
 struct HistoryPageContent: View {
     let data: HistoryData
 
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var selectedDay: Date?
+    var initialSelection: Date?
 
-    init(data: HistoryData, initialSelection: Date? = nil) {
-        self.data = data
-        _selectedDay = State(initialValue: initialSelection)
-    }
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -219,8 +215,8 @@ struct HistoryPageContent: View {
             section("Last 7 days", subtitle: "Pickups each day, including today so far") {
                 PickupWeekChart(days: data.recentDays, counts: recentCounts)
             }
-            section("Daily usage", subtitle: rangeLabel) { calendarGrid }
             section("Time of day", subtitle: "Average per day") { partGrid }
+            DailyUsageCalendar(data: data, initialSelection: initialSelection)
         }
         .padding(.horizontal, Theme.pagePadding)
         .padding(.top, 12)
@@ -234,13 +230,6 @@ struct HistoryPageContent: View {
             if case let .value(_, pickups) = data.day(day) { counts[day] = pickups }
         }
         return counts
-    }
-
-    private var rangeLabel: String {
-        guard let first = data.days.first, let last = data.days.last else { return "" }
-        return UsagePeriod(kind: .week, start: first,
-                           end: data.calendar.date(byAdding: .day, value: 1, to: last) ?? last)
-            .label(calendar: data.calendar)
     }
 
     private func section<Content: View>(_ title: LocalizedStringKey, subtitle: String,
@@ -293,55 +282,6 @@ struct HistoryPageContent: View {
         .padding(.vertical, 18)
         .padding(.horizontal, 16)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-    }
-
-    // MARK: Calendar
-
-    private var calendarGrid: some View {
-        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6), count: 7)
-        let peak = data.days.compactMap { day -> TimeInterval? in
-            if case let .value(duration, _) = data.day(day) { return duration }
-            return nil
-        }.max() ?? 0
-        let shown = selectedDay ?? data.today
-
-        return VStack(alignment: .leading, spacing: 10) {
-            LazyVGrid(columns: columns, spacing: 6) {
-                ForEach(0..<7, id: \.self) { index in
-                    Text(data.days[index].formatted(.dateTime.weekday(.narrow)))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityHidden(true)
-                }
-                ForEach(data.days, id: \.self) { day in
-                    Button {
-                        selectedDay = day
-                    } label: {
-                        HistoryDayTile(date: day, state: data.day(day), peak: peak,
-                                       goal: data.screenTimeGoal, isSelected: shown == day)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            Text(detail(for: shown))
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func detail(for day: Date) -> String {
-        let label = day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-        switch data.day(day) {
-        case .future:
-            return label
-        case .unavailable:
-            return "\(label) · No Screen Time data"
-        case let .value(duration, pickups):
-            let suffix = day == data.today ? " so far" : ""
-            return "\(label) · \(usageDuration(duration)) · \(pickupText(pickups))\(suffix)"
-        }
     }
 
     // MARK: Weeks
@@ -554,5 +494,80 @@ struct PickupWeekChart: View {
         }
         .padding(16)
         .background(Theme.neutralTile, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
+/// "Daily usage": the 4-week calendar of days, shaded by screen time, with a
+/// detail line for the tapped day. The last section on Today and History.
+struct DailyUsageCalendar: View {
+    let data: HistoryData
+    @State private var selectedDay: Date?
+
+    init(data: HistoryData, initialSelection: Date? = nil) {
+        self.data = data
+        _selectedDay = State(initialValue: initialSelection)
+    }
+
+    var body: some View {
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6), count: 7)
+        let peak = data.days.compactMap { day -> TimeInterval? in
+            if case let .value(duration, _) = data.day(day) { return duration }
+            return nil
+        }.max() ?? 0
+        let shown = selectedDay ?? data.today
+
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Daily usage")
+                    .font(.title2.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(rangeLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(0..<7, id: \.self) { index in
+                    Text(data.days[index].formatted(.dateTime.weekday(.narrow)))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityHidden(true)
+                }
+                ForEach(data.days, id: \.self) { day in
+                    Button {
+                        selectedDay = day
+                    } label: {
+                        HistoryDayTile(date: day, state: data.day(day), peak: peak,
+                                       goal: data.screenTimeGoal, isSelected: shown == day)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text(detail(for: shown))
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 4)
+    }
+
+    private var rangeLabel: String {
+        guard let first = data.days.first, let last = data.days.last else { return "" }
+        return UsagePeriod(kind: .week, start: first,
+                           end: data.calendar.date(byAdding: .day, value: 1, to: last) ?? last)
+            .label(calendar: data.calendar)
+    }
+
+    private func detail(for day: Date) -> String {
+        let label = day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        switch data.day(day) {
+        case .future:
+            return label
+        case .unavailable:
+            return "\(label) · No Screen Time data"
+        case let .value(duration, pickups):
+            let suffix = day == data.today ? " so far" : ""
+            return "\(label) · \(usageDuration(duration)) · \(pickupText(pickups))\(suffix)"
+        }
     }
 }

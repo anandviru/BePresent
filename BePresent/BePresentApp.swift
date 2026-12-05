@@ -200,7 +200,7 @@ struct RootView: View {
     var body: some View {
         TabView {
             NavigationStack { TodayView() }
-                .tabItem { Label("Today", systemImage: "leaf") }
+                .tabItem { Label("Today", systemImage: "sun.max") }
             NavigationStack { AppsView() }
                 .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
             NavigationStack { HistoryView() }

@@ -15,6 +15,8 @@ struct TodayUsageReport: DeviceActivityReportScene {
         // the busiest-hour card. The host asks for those days too.
         var weekPickups: [Int: Int] = [:]
         var weekDays = Set<Date>()
+        // Every hour of the 4 Monday-to-Sunday weeks, for the calendar.
+        var entries: [HourEntry] = []
         let weekStart = calendar.date(byAdding: .day, value: -BusiestHour.dayCount, to: dayStart) ?? dayStart
         var lastUpdated: Date?
 
@@ -28,6 +30,7 @@ struct TodayUsageReport: DeviceActivityReportScene {
                 let hour = calendar.component(.hour, from: start)
                 // Same pickup calculation as the rings and History.
                 let count = await pickups(in: segment)
+                entries.append(HourEntry(start: start, duration: segment.totalActivityDuration, pickups: count))
                 if start >= dayStart {
                     hours[hour, default: 0] += segment.totalActivityDuration
                     hourPickups[hour, default: 0] += count
@@ -47,6 +50,9 @@ struct TodayUsageReport: DeviceActivityReportScene {
             hourPickups: hourPickups,
             lastUpdated: lastUpdated,
             busiestHour: BusiestHour(hourPickups: weekPickups, dayCount: weekDays.count),
+            history: HistoryData(now: now, hours: entries, lastUpdated: lastUpdated,
+                                 screenTimeGoal: screenGoal > 0 ? TimeInterval(screenGoal * 60) : nil,
+                                 pickupGoal: pickupGoal > 0 ? pickupGoal : nil),
             screenTimeGoal: screenGoal > 0 ? TimeInterval(screenGoal * 60) : nil,
             pickupGoal: pickupGoal > 0 ? pickupGoal : nil
         )
@@ -75,6 +81,8 @@ struct TodayUsage {
     let lastUpdated: Date?
     /// Busiest pickup hour over the 7 full days before today.
     var busiestHour = BusiestHour(hourPickups: [:], dayCount: 0)
+    /// The 4-week day calendar at the bottom of the page.
+    var history: HistoryData?
     /// Daily goals from Settings; nil when unset.
     var screenTimeGoal: TimeInterval?
     var pickupGoal: Int?
@@ -261,6 +269,10 @@ struct TodayPageContent: View {
                 case .hourly: hourlySection(clock: clock)
                 case .timeOfDay: timeOfDaySection(clock: clock)
                 }
+            }
+            if let history = usage.history {
+                DailyUsageCalendar(data: history)
+                    .padding(.top, 8)
             }
         }
         .padding(.horizontal, Theme.pagePadding)
