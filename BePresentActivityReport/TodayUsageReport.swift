@@ -30,7 +30,9 @@ struct TodayUsageReport: DeviceActivityReportScene {
                 let hour = calendar.component(.hour, from: start)
                 // Same pickup calculation as the rings and History.
                 let count = await pickups(in: segment)
-                entries.append(HourEntry(start: start, duration: segment.totalActivityDuration, pickups: count))
+                entries.append(HourEntry(start: start, duration: segment.totalActivityDuration, pickups: count,
+                                         firstPickup: segment.firstPickup,
+                                         longestActivity: segment.longestActivity))
                 if start >= dayStart {
                     hours[hour, default: 0] += segment.totalActivityDuration
                     hourPickups[hour, default: 0] += count
@@ -256,6 +258,9 @@ struct TodayPageContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             ringsPanel
+            if let history = usage.history {
+                TodayRhythmCard(data: history)
+            }
             BusiestHourCard(busiest: usage.busiestHour,
                             caption: "Daily average for this hour over the last 7 full days.")
             Text("Usage breakdown")
@@ -296,11 +301,16 @@ struct TodayPageContent: View {
             state: GoalRingState(actual: Double(usage.pickups ?? 0), goal: usage.pickupGoal.map(Double.init)),
             spokenValue: usage.pickups.map { "\($0.formatted()) today" }
         )
-        return Group {
-            if typeSize.isAccessibilitySize {
-                VStack(spacing: 24) { screenTime; pickups }
-            } else {
-                HStack(alignment: .top, spacing: 20) { screenTime; pickups }
+        return VStack(spacing: 16) {
+            Group {
+                if typeSize.isAccessibilitySize {
+                    VStack(spacing: 24) { screenTime; pickups }
+                } else {
+                    HStack(alignment: .top, spacing: 20) { screenTime; pickups }
+                }
+            }
+            if let trend = usage.history?.weekTrend {
+                WeekTrendPill(trend: trend)
             }
         }
         .frame(maxWidth: .infinity)
