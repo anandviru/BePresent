@@ -379,11 +379,12 @@ struct UsageGrid: View {
             .background(Theme.panel.background(Theme.page))
             .overlay(alignment: .trailing) { divider(vertical: true) }
 
-            ScrollView(.horizontal) {
+            if fits {
                 dayColumns
+            } else {
+                ScrollView(.horizontal) { dayColumns }
+                    .scrollIndicators(.visible)
             }
-            .scrollDisabled(fits)
-            .scrollIndicators(fits ? .hidden : .visible)
         }
         .frame(width: width, alignment: .topLeading)
     }

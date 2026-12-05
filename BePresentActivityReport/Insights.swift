@@ -114,17 +114,23 @@ struct PickupPatternCard: View {
         }
         .chartXScale(domain: (0..<24).map { hourText($0, uppercase: true) })
         .chartYScale(domain: 0...(top * 1.25))
-        .chartXAxis {
-            AxisMarks(values: [0, 6, 12, 18].map { hourText($0, uppercase: true) }) { value in
-                AxisValueLabel {
-                    if let label = value.as(String.self) {
-                        Text(label == "12 PM" ? "Noon" : label)
-                    }
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
+        .frame(height: 96)
+        .overlay(alignment: .bottomLeading) {
+            // 12 AM, 6 AM, Noon, 6 PM under the first bar of each quarter.
+            GeometryReader { proxy in
+                ForEach([0, 6, 12, 18], id: \.self) { hour in
+                    Text(hour == 12 ? "Noon" : hourText(hour, uppercase: true))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .offset(x: proxy.size.width * CGFloat(hour) / 24, y: proxy.size.height + 4)
                 }
             }
+            .accessibilityHidden(true)
         }
-        .chartYAxis(.hidden)
-        .frame(height: 110)
+        .padding(.bottom, 18)
     }
 }
 
@@ -226,7 +232,7 @@ struct CapsulePicker<Value: Hashable>: View {
                         .font(.subheadline.weight(selected ? .semibold : .regular))
                         .foregroundStyle(selected ? Color.white : Color.secondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.6)
+                        .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)
                         .background {
@@ -374,7 +380,7 @@ struct WeeklyAveragesTable: View {
                 .accessibilityAddTraits(.isHeader)
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
-                    Text("Week")
+                    Text("Week of")
                     Text("Screen time/day").gridColumnAlignment(.trailing)
                     Text("Pickups/day").gridColumnAlignment(.trailing)
                 }
@@ -385,7 +391,7 @@ struct WeeklyAveragesTable: View {
                 ForEach(Array(points.enumerated()), id: \.offset) { _, point in
                     GridRow {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(weekLabel(point.week))
+                            Text(weekStartText(point.week, calendar: calendar))
                             if point.isCurrent {
                                 Text("In progress")
                                     .font(.caption2)
