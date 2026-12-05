@@ -284,6 +284,24 @@ struct DailyGoalsSection: View {
     }
 }
 
+/// Bedtime for the Late night card, the Day rhythm strips and the focus
+/// score. Stored in the App Group for the report extension.
+struct BedtimeSection: View {
+    @AppStorage(Bedtime.minutesKey, store: DailyGoals.store) private var minutes = Bedtime.defaultMinutes
+
+    var body: some View {
+        Section {
+            Picker("Bedtime", selection: $minutes) {
+                ForEach(Bedtime.choices, id: \.self) { Text(Bedtime.text($0)).tag($0) }
+            }
+        } header: {
+            Text("Bedtime")
+        } footer: {
+            Text("Phone use after bedtime, until 4 AM, counts as late night. It shows on Today and History and lowers the focus score.")
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var tracker: Tracker
     @State private var requesting = false
@@ -291,6 +309,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             DailyGoalsSection()
+            BedtimeSection()
             Section("Notifications") {
                 Toggle("Break reminders", isOn: Binding(
                     get: { tracker.state.alerts },

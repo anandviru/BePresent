@@ -27,6 +27,7 @@ struct TodayScreenTimeView: View {
     // Goals live in the App Group so the report extension can read them.
     @AppStorage(DailyGoals.screenTimeMinutesKey, store: DailyGoals.store) private var screenTimeGoal = 0
     @AppStorage(DailyGoals.pickupsKey, store: DailyGoals.store) private var pickupGoal = 0
+    @AppStorage(Bedtime.minutesKey, store: DailyGoals.store) private var bedtime = Bedtime.defaultMinutes
 
     var body: some View {
         // Rebuild the report at each local hour, at local midnight, when the
@@ -48,7 +49,7 @@ struct TodayScreenTimeView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .id(ReportKey(hour: hour.start, reload: foregroundReloads,
-                              screenTimeGoal: screenTimeGoal, pickupGoal: pickupGoal))
+                              screenTimeGoal: screenTimeGoal, pickupGoal: pickupGoal, bedtime: bedtime))
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -69,5 +70,6 @@ struct TodayScreenTimeView: View {
         let reload: Int
         let screenTimeGoal: Int
         let pickupGoal: Int
+        let bedtime: Int
     }
 }

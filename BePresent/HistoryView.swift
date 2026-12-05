@@ -12,6 +12,7 @@ struct HistoryView: View {
     // Goals color the average rings, so a change rebuilds the report.
     @AppStorage(DailyGoals.screenTimeMinutesKey, store: DailyGoals.store) private var screenTimeGoal = 0
     @AppStorage(DailyGoals.pickupsKey, store: DailyGoals.store) private var pickupGoal = 0
+    @AppStorage(Bedtime.minutesKey, store: DailyGoals.store) private var bedtime = Bedtime.defaultMinutes
 
     var body: some View {
         ScreenTimeContent(promptPadding: Theme.pagePadding) {
@@ -34,7 +35,7 @@ struct HistoryView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .id(ReportKey(hour: hour, reload: foregroundReloads,
-                              screenTimeGoal: screenTimeGoal, pickupGoal: pickupGoal))
+                              screenTimeGoal: screenTimeGoal, pickupGoal: pickupGoal, bedtime: bedtime))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -58,5 +59,6 @@ struct HistoryView: View {
         let reload: Int
         let screenTimeGoal: Int
         let pickupGoal: Int
+        let bedtime: Int
     }
 }
