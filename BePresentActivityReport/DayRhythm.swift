@@ -239,6 +239,8 @@ struct RhythmStrip: View {
     let rhythm: DayRhythm?
     var height: CGFloat = 12
     var showsEnds = false
+    /// Off while the day is still going, so the moon doesn't mark "now".
+    var dayIsOver = true
 
     var body: some View {
         GeometryReader { proxy in
@@ -272,7 +274,7 @@ struct RhythmStrip: View {
                     }
                     if showsEnds {
                         endMark("sun.max.fill", at: first)
-                        endMark("moon.fill", at: last)
+                        if dayIsOver { endMark("moon.fill", at: last) }
                     }
                 }
             }
@@ -371,7 +373,7 @@ struct TodayRhythmCard: View {
                              caption: "Last night"),
             ], stacked: typeSize.isAccessibilitySize)
             VStack(spacing: 6) {
-                RhythmStrip(rhythm: today, height: 22, showsEnds: true)
+                RhythmStrip(rhythm: today, height: 22, showsEnds: true, dayIsOver: false)
                 RhythmAxis()
             }
             RhythmLegend()
