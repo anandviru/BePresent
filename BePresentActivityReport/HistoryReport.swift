@@ -18,7 +18,9 @@ struct HistoryReport: DeviceActivityReportScene {
                 hours.append(HourEntry(start: segment.dateInterval.start,
                                        duration: segment.totalActivityDuration,
                                        // Same pickup count as Today.
-                                       pickups: await pickups(in: segment)))
+                                       pickups: await pickups(in: segment),
+                                       firstPickup: segment.firstPickup,
+                                       longestActivity: segment.longestActivity))
             }
         }
         let goals = DailyGoals.store
@@ -35,6 +37,10 @@ struct HourEntry {
     let start: Date
     let duration: TimeInterval
     let pickups: Int
+    /// When the first pickup in this hour happened, if any.
+    var firstPickup: Date? = nil
+    /// The longest continuous session in this hour, if any.
+    var longestActivity: DateInterval? = nil
 }
 
 struct HistoryData {
@@ -57,6 +63,9 @@ struct HistoryData {
     let today: Date
     let screenTimeGoal: TimeInterval?
     let pickupGoal: Int?
+
+    /// Every hour from the first week on, for the day rhythm strips.
+    let rhythmEntries: [HourEntry]
 
     private let durations: [Date: TimeInterval]
     private let pickupCounts: [Date: Int]
@@ -116,6 +125,8 @@ struct HistoryData {
             }
         }
         self.durations = durations
+        let firstWeekStart = weeks[0].start
+        rhythmEntries = hours.filter { $0.start >= firstWeekStart && $0.start <= now }
         self.pickupCounts = pickupCounts
         self.covered = covered
         self.partDurations = partDurations
@@ -209,6 +220,10 @@ struct HistoryPageContent: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let trend = data.weekTrend {
+                WeekTrendCard(trend: trend)
+            }
+            WeekRhythmSection(data: data)
             BusiestHourCard(busiest: data.busiestHour,
                             caption: "Daily average for this hour over the past 4 weeks, full days only.")
             section("Weekly averages", subtitle: "Per day, full days only") { weekRows }
