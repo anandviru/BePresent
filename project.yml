@@ -89,6 +89,7 @@ targets:
       - BePresentActivityReport/Insights.swift
       - BePresentActivityReport/TodayInsights.swift
       - BePresentActivityReport/Habits.swift
+      - BePresentActivityReport/Monk.xcassets
       - Shared/PickupReportContext.swift
       - Shared/Theme.swift
       - Shared/UsagePeriod.swift
