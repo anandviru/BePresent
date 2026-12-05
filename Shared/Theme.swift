@@ -42,6 +42,29 @@ enum DailyGoals {
     static var pickups: Int { store.integer(forKey: pickupsKey) }
 }
 
+/// The bedtime picked in Settings, as minutes after midnight, stored in the
+/// App Group for the report extension. Use after it, until 4 AM, counts as
+/// late night. 11 PM until the user picks one.
+enum Bedtime {
+    static let minutesKey = "bedtime.minutes"
+    static let defaultMinutes = 23 * 60
+
+    /// 8 PM to 2 AM in half hours, the choices Settings offers.
+    static let choices: [Int] = Array(stride(from: 20 * 60, to: 24 * 60, by: 30)) + Array(stride(from: 0, through: 2 * 60, by: 30))
+
+    static var minutes: Int {
+        let value = DailyGoals.store.object(forKey: minutesKey) as? Int ?? defaultMinutes
+        return (0..<(24 * 60)).contains(value) ? value : defaultMinutes
+    }
+
+    /// "11:00 PM", "12:30 AM".
+    static func text(_ minutes: Int) -> String {
+        let hour = minutes / 60
+        let twelve = hour % 12 == 0 ? 12 : hour % 12
+        return String(format: "%d:%02d %@", twelve, minutes % 60, hour < 12 ? "AM" : "PM")
+    }
+}
+
 /// How a ring looks for an actual total against an optional goal.
 struct GoalRingState: Equatable {
     enum Level: Equatable {

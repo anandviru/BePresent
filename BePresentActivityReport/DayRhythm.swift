@@ -28,6 +28,13 @@ struct DayRhythm: Equatable {
     /// Longest stretch without the phone between the first and last use.
     /// Counted from the end of a used hour, so it never overstates the break.
     let longestBreak: DateInterval?
+    /// Screen time and pickups over the whole 4 AM-to-4 AM day.
+    let duration: TimeInterval
+    let pickups: Int
+
+    /// Time awake with the phone around: first pickup to last use, at least
+    /// an hour so a single early check doesn't read as a frantic rate.
+    var awake: TimeInterval { max(3_600, lastUse.timeIntervalSince(firstPickup)) }
 
     init?(day: Date, entries: [HourEntry], now: Date, calendar: Calendar) {
         guard let start = calendar.date(byAdding: .hour, value: Self.startHour, to: day),
@@ -40,6 +47,8 @@ struct DayRhythm: Equatable {
         windowStart = start
         windowEnd = end
         activeHours = active.map { ActiveHour(start: $0.start, duration: $0.duration) }
+        duration = active.reduce(0) { $0 + $1.duration }
+        pickups = active.reduce(0) { $0 + $1.pickups }
         firstPickup = first.firstPickup ?? first.longestActivity?.start ?? first.start
 
         // Use lasts at least `duration` into the hour, and through the
@@ -197,6 +206,8 @@ struct RhythmStrip: View {
     var showsEnds = false
     /// Off while the day is still going, so the moon doesn't mark "now".
     var dayIsOver = true
+    /// Bedtime for this day: a tick on the strip, and use after it in amber.
+    var bedtime: Date? = nil
 
     var body: some View {
         GeometryReader { proxy in
@@ -215,10 +226,20 @@ struct RhythmStrip: View {
                         .offset(x: first)
                     ForEach(rhythm.activeHours, id: \.start) { hour in
                         let x = rhythm.position(of: hour.start) * width
+                        let blockWidth = max(1.5, width / 24 - 1)
+                        let strength = 0.35 + 0.65 * min(1, hour.duration / 1_800)
                         Rectangle()
-                            .fill(Theme.accent.opacity(0.35 + 0.65 * min(1, hour.duration / 1_800)))
-                            .frame(width: max(1.5, width / 24 - 1), height: height)
+                            .fill(Theme.accent.opacity(strength))
+                            .frame(width: blockWidth, height: height)
                             .offset(x: x)
+                        // The part of the hour after bedtime turns amber.
+                        if let bedtime, hour.start.addingTimeInterval(3_600) > bedtime {
+                            let lateX = max(x, rhythm.position(of: bedtime) * width)
+                            Rectangle()
+                                .fill(Theme.amber.opacity(strength))
+                                .frame(width: max(1, x + blockWidth - lateX), height: height)
+                                .offset(x: lateX)
+                        }
                     }
                     if let gap = rhythm.longestBreak {
                         let start = rhythm.position(of: gap.start) * width
@@ -227,6 +248,12 @@ struct RhythmStrip: View {
                             .fill(Theme.calm)
                             .frame(width: max(3, end - start), height: 3)
                             .offset(x: start, y: height + 3)
+                    }
+                    if let bedtime {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.55))
+                            .frame(width: 1.5, height: height + 6)
+                            .offset(x: rhythm.position(of: bedtime) * width - 0.75, y: -3)
                     }
                     if showsEnds {
                         endMark("sun.max.fill", at: first)
@@ -267,7 +294,7 @@ struct RhythmAxis: View {
 }
 
 /// One labeled figure: icon, value, caption.
-private struct RhythmFigure: View {
+struct RhythmFigure: View {
     let symbol: String
     let value: String
     let caption: String
@@ -292,7 +319,7 @@ private struct RhythmFigure: View {
     }
 }
 
-private func figures(_ items: [RhythmFigure], stacked: Bool) -> some View {
+func figures(_ items: [RhythmFigure], stacked: Bool) -> some View {
     Group {
         if stacked {
             VStack(spacing: 14) { ForEach(items.indices, id: \.self) { items[$0] } }
@@ -329,10 +356,11 @@ struct TodayRhythmCard: View {
                              caption: "Last night"),
             ], stacked: typeSize.isAccessibilitySize)
             VStack(spacing: 6) {
-                RhythmStrip(rhythm: today, height: 22, showsEnds: true, dayIsOver: false)
+                RhythmStrip(rhythm: today, height: 22, showsEnds: true, dayIsOver: false,
+                            bedtime: data.bedtimeStart(for: day))
                 RhythmAxis()
             }
-            RhythmLegend()
+            RhythmLegend(showsBedtime: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -380,7 +408,7 @@ struct WeekRhythmSection: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 34, alignment: .leading)
-                            RhythmStrip(rhythm: data.rhythm(for: day))
+                            RhythmStrip(rhythm: data.rhythm(for: day), bedtime: data.bedtimeStart(for: day))
                         }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(day.formatted(.dateTime.weekday(.wide)))
@@ -391,7 +419,16 @@ struct WeekRhythmSection: View {
                         RhythmAxis()
                     }
                 }
-                RhythmLegend()
+                RhythmLegend(showsBedtime: true)
+                let late = data.lateNightCount
+                if late.nights > 0 {
+                    Label(late.late == 0 ? "Off the phone by bedtime every night"
+                                         : "Past bedtime on \(late.late) of the last \(late.nights) nights",
+                          systemImage: "moon.zzz.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(late.late == 0 ? Theme.calm : Theme.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(16)
             .background(Theme.neutralTile.opacity(0.6), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -407,22 +444,35 @@ struct WeekRhythmSection: View {
     }
 }
 
-/// Green = phone use, light line = longest break.
+/// Green = phone use, light line = longest break, amber = after bedtime.
 struct RhythmLegend: View {
+    var showsBedtime = false
+
     var body: some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 2).fill(Theme.accent).frame(width: 12, height: 10)
-                Text("Phone use")
-            }
-            HStack(spacing: 6) {
-                Capsule().fill(Theme.calm).frame(width: 14, height: 3)
-                Text("Longest break")
-            }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) { items }
+            VStack(alignment: .leading, spacing: 6) { items }
         }
         .font(.caption)
         .foregroundStyle(.secondary)
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var items: some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2).fill(Theme.accent).frame(width: 12, height: 10)
+            Text("Phone use")
+        }
+        HStack(spacing: 6) {
+            Capsule().fill(Theme.calm).frame(width: 14, height: 3)
+            Text("Longest break")
+        }
+        if showsBedtime {
+            HStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 2).fill(Theme.amber).frame(width: 12, height: 10)
+                Text("After bedtime")
+            }
+        }
     }
 }
 

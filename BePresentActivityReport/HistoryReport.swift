@@ -28,7 +28,8 @@ struct HistoryReport: DeviceActivityReportScene {
         let pickupGoal = goals.integer(forKey: DailyGoals.pickupsKey)
         return HistoryData(now: Date(), hours: hours, lastUpdated: lastUpdated,
                            screenTimeGoal: screenGoal > 0 ? TimeInterval(screenGoal * 60) : nil,
-                           pickupGoal: pickupGoal > 0 ? pickupGoal : nil)
+                           pickupGoal: pickupGoal > 0 ? pickupGoal : nil,
+                           bedtimeMinutes: Bedtime.minutes)
     }
 }
 
@@ -63,6 +64,8 @@ struct HistoryData {
     let today: Date
     let screenTimeGoal: TimeInterval?
     let pickupGoal: Int?
+    /// Bedtime from Settings, minutes after midnight.
+    let bedtimeMinutes: Int
 
     /// Every hour from the first week on, for the day rhythm strips.
     let rhythmEntries: [HourEntry]
@@ -76,8 +79,10 @@ struct HistoryData {
 
     init(now: Date, hours: [HourEntry], lastUpdated: Date?,
          screenTimeGoal: TimeInterval? = nil, pickupGoal: Int? = nil,
+         bedtimeMinutes: Int = Bedtime.defaultMinutes,
          calendar: Calendar = UsagePeriod.calendar) {
         self.now = now
+        self.bedtimeMinutes = bedtimeMinutes
         self.calendar = calendar
         self.screenTimeGoal = screenTimeGoal
         self.pickupGoal = pickupGoal
@@ -252,7 +257,9 @@ struct HistoryPageContent: View {
             let points = data.weekPoints
             WeeklyTrendCard(points: points, trend: data.weekTrend, calendar: data.calendar)
             WeeklyAveragesTable(points: points, calendar: data.calendar)
+            FocusScoreCard(data: data, scope: .week)
             PeakHourCard(pattern: data.pickupPattern())
+            SessionStyleCard(data: data, scope: .week)
             WeekRhythmSection(data: data)
             DailyUsageCalendar(data: data, initialSelection: initialSelection)
         }

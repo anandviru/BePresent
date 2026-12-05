@@ -54,7 +54,8 @@ struct TodayUsageReport: DeviceActivityReportScene {
             busiestHour: BusiestHour(hourPickups: weekPickups, dayCount: weekDays.count),
             history: HistoryData(now: now, hours: entries, lastUpdated: lastUpdated,
                                  screenTimeGoal: screenGoal > 0 ? TimeInterval(screenGoal * 60) : nil,
-                                 pickupGoal: pickupGoal > 0 ? pickupGoal : nil),
+                                 pickupGoal: pickupGoal > 0 ? pickupGoal : nil,
+                                 bedtimeMinutes: Bedtime.minutes),
             screenTimeGoal: screenGoal > 0 ? TimeInterval(screenGoal * 60) : nil,
             pickupGoal: pickupGoal > 0 ? pickupGoal : nil
         )
@@ -265,7 +266,10 @@ struct TodayPageContent: View {
         VStack(alignment: .leading, spacing: 20) {
             ringsPanel
             if let history = usage.history {
+                FocusScoreCard(data: history, scope: .yesterday)
                 TodayRhythmCard(data: history)
+                SessionStyleCard(data: history, scope: .today)
+                LateNightCard(data: history)
             }
             PickupPatternCard(pattern: usage.pickupPattern)
             Text("Usage breakdown")
