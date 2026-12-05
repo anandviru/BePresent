@@ -38,7 +38,7 @@ struct AppsWeek {
     let now: Date
 
     /// Apps shown in the grid and in each time-of-day tile.
-    static let topCount = 3
+    static let topCount = 5
 
     /// Whether a part of the day has begun on at least one day of the week.
     func hasStarted(_ part: DayPart, calendar: Calendar = UsagePeriod.calendar) -> Bool {
@@ -228,14 +228,11 @@ struct AppPartTile: View {
                 Text("No app use").font(.footnote).foregroundStyle(.secondary)
             } else {
                 ForEach(apps) { app in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(spacing: 6) {
                         AppIcon(key: app.key, size: 18)
-                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                        // Full name, wrapping onto more lines when needed.
                         AppTitle(key: app.key, name: app.name)
                             .font(.footnote)
-                            .lineLimit(nil)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .lineLimit(1)
                         Spacer(minLength: 4)
                         Text(shortDuration(app.duration))
                             .font(.footnote.monospacedDigit())
@@ -285,7 +282,7 @@ enum AppsGridMetrics {
     static let headerHeight: CGFloat = 36
     static let minColumnWidth: CGFloat = 36
     static let headerFont = Font.system(size: 13)
-    static let nameFont = Font.system(size: 12, weight: .medium)
+    static let nameFont = Font.system(size: 13)
     static let cellFont = Font.system(size: 14).monospacedDigit()
 }
 
@@ -326,25 +323,18 @@ struct UsageGrid: View {
 
             ForEach(table.rows) { row in
                 HStack(spacing: 0) {
-                    // Names wrap instead of truncating; the row grows to fit.
                     AppNameCell(row: row)
-                        .padding(.vertical, 6)
-                        .frame(width: M.nameWidth, alignment: .leading)
-                        .frame(minHeight: M.rowHeight)
-                        .frame(maxHeight: .infinity)
+                        .frame(width: M.nameWidth, height: M.rowHeight, alignment: .leading)
                         .background(Theme.panel.background(Theme.page))
                         .overlay(alignment: .trailing) { divider(vertical: true) }
                     ForEach(Array(zip(table.columns, row.cells).enumerated()), id: \.offset) { _, pair in
                         UsageCell(cell: pair.1, peak: table.peak)
-                            .frame(width: columnWidth)
-                            .frame(minHeight: M.rowHeight, maxHeight: .infinity)
+                            .frame(width: columnWidth, height: M.rowHeight)
                             .overlay(alignment: .trailing) { divider(vertical: true) }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(spokenLabel(row: row, column: pair.0, cell: pair.1))
                     }
                 }
-                // Every cell takes the height of the tallest one in the row.
-                .fixedSize(horizontal: false, vertical: true)
                 .overlay(alignment: .bottom) { divider(vertical: false) }
             }
         }
@@ -414,9 +404,9 @@ struct AppNameCell: View {
             AppIcon(key: row.key)
             AppTitle(key: row.key, name: row.name)
                 .font(AppsGridMetrics.nameFont)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
         }
         .padding(.horizontal, 8)
         .accessibilityElement(children: .combine)

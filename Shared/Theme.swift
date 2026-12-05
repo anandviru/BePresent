@@ -17,6 +17,8 @@ enum Theme {
     static let neutralTile = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
     /// Thin ring track when no threshold applies (#3A3A3C).
     static let track = Color(red: 58 / 255, green: 58 / 255, blue: 60 / 255)
+    /// Light green for time away from the phone: breaks and the day's ends.
+    static let calm = Color(red: 150 / 255, green: 214 / 255, blue: 170 / 255)
     /// 80% through 100% of a goal.
     static let amber = Color(red: 1, green: 179 / 255, blue: 64 / 255)
     /// Over a goal.

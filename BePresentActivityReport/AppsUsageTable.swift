@@ -158,7 +158,7 @@ struct PartApp<Key: Hashable>: Identifiable {
 /// - Parameter usage: duration per app per part of the day, over the period.
 func topApps<Key: Hashable>(byPart usage: [Key: [DayPart: TimeInterval]],
                             names: [Key: String],
-                            limit: Int = 3) -> [DayPart: [PartApp<Key>]] {
+                            limit: Int = 5) -> [DayPart: [PartApp<Key>]] {
     var result: [DayPart: [PartApp<Key>]] = [:]
     for part in DayPart.allCases {
         let apps = usage.compactMap { key, parts -> PartApp<Key>? in

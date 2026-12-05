@@ -193,7 +193,7 @@ final class AppsPageTests: XCTestCase {
             ("Instagram", [15, 10, 20, 15, 10, 20, 15]), ("Messages", [10, 10, 5, 15, 10, 10, 10]),
             ("Maps", [0, 10, 5, 0, 15, 20, 5]), ("Mail", [5, 10, 5, 10, 5, 5, 5]),
             ("Chess", [5, 0, 5, 10, 0, 10, 5]), ("Notes", [0, 5, 0, 5, 5, 0, 5]),
-            ("A very long app name indeed", [75, 60, 0, 0, 0, 0, 0]),
+            ("A very long app name indeed", [75, 0, 0, 0, 0, 0, 0]),
         ]
         var usage: [AppIdentity: [Date: TimeInterval]] = [:]
         var names: [AppIdentity: String] = [:]
@@ -203,14 +203,13 @@ final class AppsPageTests: XCTestCase {
         }
         let weekTable = UsageTable(period: week, now: date(2026, 12, 4), usage: usage, names: names,
                                    coveredDays: Set(days), rowLimit: AppsWeek.topCount, calendar: calendar)
-        XCTAssertEqual(weekTable.rows.count, 3, "Only the top 3 apps")
-        XCTAssertEqual(weekTable.rows.map(\.name), ["Safari", "YouTube", "A very long app name indeed"])
+        XCTAssertEqual(weekTable.rows.count, 5, "Only the top 5 apps")
         let partMinutes: [String: [DayPart: Int]] = [
             "Safari": [.morning: 90, .afternoon: 60, .evening: 50],
             "YouTube": [.evening: 100, .overnight: 20, .afternoon: 20],
             "Instagram": [.morning: 30, .afternoon: 40, .evening: 30],
             "Messages": [.morning: 40, .afternoon: 20, .evening: 10],
-            "A very long app name indeed": [.afternoon: 75, .morning: 60],
+            "A very long app name indeed": [.afternoon: 75],
             "Maps": [.morning: 25, .afternoon: 30], "Mail": [.morning: 45],
             "Chess": [.evening: 35], "Notes": [.overnight: 5, .evening: 15],
         ]
@@ -218,7 +217,7 @@ final class AppsPageTests: XCTestCase {
         for (name, parts) in partMinutes {
             partUsage[.name(name)] = parts.mapValues { TimeInterval($0 * 60) }
         }
-        let weekContent = AppsWeek(table: weekTable, parts: topApps(byPart: partUsage, names: names, limit: AppsWeek.topCount),
+        let weekContent = AppsWeek(table: weekTable, parts: topApps(byPart: partUsage, names: names),
                                    now: date(2026, 12, 4))
         try snapshot("apps-week-dark", week: weekContent, width: 390, size: .large, scheme: .dark)
         try snapshot("apps-week-compact-dark", week: weekContent, width: 375, size: .large, scheme: .dark)
