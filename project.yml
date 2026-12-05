@@ -86,6 +86,7 @@ targets:
       - BePresentActivityReport/AppsUsageReport.swift
       - BePresentActivityReport/HistoryReport.swift
       - BePresentActivityReport/DayRhythm.swift
+      - BePresentActivityReport/Insights.swift
       - Shared/PickupReportContext.swift
       - Shared/Theme.swift
       - Shared/UsagePeriod.swift

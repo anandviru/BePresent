@@ -37,8 +37,16 @@ struct AppsWeek {
     let parts: [DayPart: [PartApp<AppIdentity>]]
     let now: Date
 
-    /// Apps shown in the grid and in each time-of-day tile.
+    /// Apps in each time-of-day list.
     static let topCount = 5
+    /// Apps in the "Most used" ranking. The grid lists every app.
+    static let rankingCount = 3
+
+    /// The week that holds today.
+    var isCurrentWeek: Bool { table.period.end > now }
+
+    /// The most-used apps of the week, from the same rows as the grid.
+    var ranking: [UsageTable<AppIdentity>.Row] { Array(table.rows.prefix(Self.rankingCount)) }
 
     /// Whether a part of the day has begun on at least one day of the week.
     func hasStarted(_ part: DayPart, calendar: Calendar = UsagePeriod.calendar) -> Bool {
@@ -115,7 +123,7 @@ struct AppsUsageReport: DeviceActivityReportScene {
         }
 
         let table = UsageTable(period: period, now: now, usage: usage, names: names,
-                               coveredDays: covered, rowLimit: AppsWeek.topCount, calendar: calendar)
+                               coveredDays: covered, calendar: calendar)
         return .week(AppsWeek(table: table,
                               parts: topApps(byPart: partUsage, names: names, limit: AppsWeek.topCount),
                               now: now))
@@ -164,39 +172,35 @@ struct AppsWeekContent: View {
     let week: AppsWeek
     let width: CGFloat
 
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var part: DayPart
+
+    init(week: AppsWeek, width: CGFloat, initialPart: DayPart? = nil) {
+        self.week = week
+        self.width = width
+        // Start on the part of the day it is now.
+        _part = State(initialValue: initialPart ?? DayPart(hour: Calendar.current.component(.hour, from: week.now)))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            MostUsedCard(rows: week.ranking, isCurrentWeek: week.isCurrentWeek)
+                .padding(.horizontal, Theme.pagePadding)
+
+            heading("Daily usage", subtitle: "Every app you used, by day")
             if week.table.isPartial {
                 Text("Screen Time only has part of this week. Cells marked – have no data; iOS keeps about 4 weeks of history.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, Theme.pagePadding)
                     .padding(.bottom, 8)
             }
             UsageGrid(table: week.table, width: width)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Time of day")
-                    .font(.title2.weight(.bold))
-                    .accessibilityAddTraits(.isHeader)
-                Text("Top apps in each part of the day this week")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, Theme.pagePadding)
-            .padding(.top, 28)
-            .padding(.bottom, 14)
-
-            let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12, alignment: .top),
-                                count: typeSize.isAccessibilitySize ? 1 : 2)
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
-                ForEach(DayPart.allCases) { part in
-                    AppPartTile(part: part, apps: week.parts[part] ?? [], hasStarted: week.hasStarted(part))
-                }
+            heading("Time of day", subtitle: "Top apps in each part of the day")
+            VStack(alignment: .leading, spacing: 12) {
+                CapsulePicker(options: DayPart.allCases.map { ($0.title, $0) }, selection: $part)
+                PartAppList(part: part, apps: week.parts[part] ?? [], hasStarted: week.hasStarted(part))
             }
             .padding(.horizontal, Theme.pagePadding)
         }
@@ -204,54 +208,108 @@ struct AppsWeekContent: View {
         // Room above the tab bar.
         .padding(.bottom, 40)
     }
+
+    private func heading(_ title: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.title2.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            Text(subtitle)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, Theme.pagePadding)
+        .padding(.top, 28)
+        .padding(.bottom, 12)
+    }
 }
 
-/// One part of the day with its five most-used apps.
-struct AppPartTile: View {
+/// The week's three most-used apps on one shared scale: the leader fills
+/// the track.
+struct MostUsedCard: View {
+    let rows: [UsageTable<AppIdentity>.Row]
+    let isCurrentWeek: Bool
+
+    var body: some View {
+        let leader = max(rows.first?.total ?? 0, 1)
+        VStack(alignment: .leading, spacing: 14) {
+            Text(isCurrentWeek ? "Most used this week" : "Most used that week")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(rows) { row in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        AppIcon(key: row.key, size: 28)
+                        AppTitle(key: row.key, name: row.name)
+                            .font(.body)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text(shortDuration(row.total))
+                            .font(.body.weight(.semibold).monospacedDigit())
+                            .layoutPriority(1)
+                    }
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Theme.neutralTile)
+                            Capsule().fill(Theme.accent)
+                                .frame(width: max(4, proxy.size.width * row.total / leader))
+                        }
+                    }
+                    .frame(height: 5)
+                    .accessibilityHidden(true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(spokenDuration(row.total))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
+/// The selected part of the day's top apps, full width.
+struct PartAppList: View {
     let part: DayPart
     let apps: [PartApp<AppIdentity>]
     let hasStarted: Bool
 
-    private let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(part.title)
-                .font(.headline.weight(.bold))
+        VStack(alignment: .leading, spacing: 0) {
             Text(part.range)
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .padding(.bottom, 6)
+                .padding(.bottom, 8)
             if !hasStarted {
-                Text("—").font(.title3).foregroundStyle(.secondary)
+                Text("This part of the day hasn't started yet.")
+                    .font(.subheadline).foregroundStyle(.secondary)
             } else if apps.isEmpty {
-                Text("No app use").font(.footnote).foregroundStyle(.secondary)
+                Text("No app use").font(.subheadline).foregroundStyle(.secondary)
             } else {
-                ForEach(apps) { app in
-                    HStack(spacing: 6) {
-                        AppIcon(key: app.key, size: 18)
+                ForEach(Array(apps.enumerated()), id: \.offset) { index, app in
+                    HStack(spacing: 10) {
+                        AppIcon(key: app.key, size: 26)
                         AppTitle(key: app.key, name: app.name)
-                            .font(.footnote)
+                            .font(.body)
                             .lineLimit(1)
-                        Spacer(minLength: 4)
+                        Spacer(minLength: 8)
                         Text(shortDuration(app.duration))
-                            .font(.footnote.monospacedDigit())
+                            .font(.body.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .layoutPriority(1)
                     }
-                    .frame(minHeight: 22)
+                    .frame(minHeight: 40)
+                    .overlay(alignment: .top) {
+                        if index > 0 { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1) }
+                    }
                     .accessibilityElement(children: .combine)
                 }
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background {
-            ZStack {
-                shape.fill(Theme.neutralTile)
-                shape.fill(Theme.panel)
-            }
-        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.neutralTile, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(part.title), \(part.range)")
     }
@@ -298,15 +356,42 @@ struct UsageGrid: View {
         max(M.minColumnWidth, ((width - M.nameWidth) / CGFloat(max(table.columns.count, 1))).rounded(.down))
     }
 
+    /// Whether the seven day columns fit beside the app column.
+    private var fits: Bool { M.nameWidth + M.minColumnWidth * CGFloat(table.columns.count) <= width }
+
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
+        HStack(alignment: .top, spacing: 0) {
+            // The app column stays put; the days scroll when they don't fit.
+            VStack(spacing: 0) {
                 Text("App")
                     .font(M.headerFont)
                     .foregroundStyle(.secondary)
                     .padding(.leading, 12)
                     .frame(width: M.nameWidth, height: M.headerHeight, alignment: .leading)
-                    .overlay(alignment: .trailing) { divider(vertical: true) }
+                    .overlay(alignment: .bottom) { divider(vertical: false) }
+                    .accessibilityHidden(true)
+                ForEach(table.rows) { row in
+                    AppNameCell(row: row)
+                        .frame(width: M.nameWidth, height: M.rowHeight, alignment: .leading)
+                        .overlay(alignment: .bottom) { divider(vertical: false) }
+                }
+            }
+            .background(Theme.panel.background(Theme.page))
+            .overlay(alignment: .trailing) { divider(vertical: true) }
+
+            if fits {
+                dayColumns
+            } else {
+                ScrollView(.horizontal) { dayColumns }
+                    .scrollIndicators(.visible)
+            }
+        }
+        .frame(width: width, alignment: .topLeading)
+    }
+
+    private var dayColumns: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
                 ForEach(table.columns, id: \.self) { column in
                     Text(column.start.formatted(.dateTime.weekday(.abbreviated)))
                         .font(M.headerFont)
@@ -323,10 +408,6 @@ struct UsageGrid: View {
 
             ForEach(table.rows) { row in
                 HStack(spacing: 0) {
-                    AppNameCell(row: row)
-                        .frame(width: M.nameWidth, height: M.rowHeight, alignment: .leading)
-                        .background(Theme.panel.background(Theme.page))
-                        .overlay(alignment: .trailing) { divider(vertical: true) }
                     ForEach(Array(zip(table.columns, row.cells).enumerated()), id: \.offset) { _, pair in
                         UsageCell(cell: pair.1, peak: table.peak)
                             .frame(width: columnWidth, height: M.rowHeight)
@@ -338,7 +419,6 @@ struct UsageGrid: View {
                 .overlay(alignment: .bottom) { divider(vertical: false) }
             }
         }
-        .frame(width: width, alignment: .topLeading)
     }
 
     private func divider(vertical: Bool) -> some View {

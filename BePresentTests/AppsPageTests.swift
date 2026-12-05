@@ -178,6 +178,40 @@ final class AppsPageTests: XCTestCase {
         XCTAssertEqual(parts[.afternoon]?.isEmpty, true)
     }
 
+    // MARK: Most used and time of day
+
+    /// Nov 30 – Dec 6 spans two months; the top three reconcile with their
+    /// daily cells and the fourth app stays in the grid.
+    func testRankingAcrossMonths() {
+        let now = date(2026, 12, 3, 15)
+        let week = UsagePeriod.containing(now, kind: .week, calendar: calendar)
+        XCTAssertEqual(week.start, date(2026, 11, 30))
+        let days = (0..<4).map { calendar.date(byAdding: .day, value: $0, to: week.start)! }
+        let usage: [AppIdentity: [Date: TimeInterval]] = [
+            .name("WhatsApp"): [days[0]: 1_830, days[1]: 1_830, days[3]: 900],
+            .name("ChatGPT"): [days[0]: 3_000, days[2]: 600],
+            .name("Safari"): [days[1]: 1_200],
+            .name("Maps"): [days[2]: 300],
+        ]
+        let names = Dictionary(uniqueKeysWithValues: usage.keys.map { ($0, $0.description) })
+        let table = UsageTable(period: week, now: now, usage: usage, names: names,
+                               coveredDays: Set(days), calendar: calendar)
+        let content = AppsWeek(table: table, parts: [:], now: now)
+        XCTAssertTrue(content.isCurrentWeek)
+        XCTAssertEqual(content.ranking.map(\.key), [.name("WhatsApp"), .name("ChatGPT"), .name("Safari")])
+        for row in content.ranking {
+            let cells = row.cells.reduce(0.0) { sum, cell in
+                if case let .value(value) = cell { return sum + value }
+                return sum
+            }
+            XCTAssertEqual(row.total, cells, "Summed before rounding")
+            XCTAssertEqual(row.total, usage[row.key]!.values.reduce(0, +))
+        }
+        XCTAssertEqual(shortDuration(content.ranking[0].total), "1h 16m", "30.5 + 30.5 + 15 minutes")
+        XCTAssertTrue(table.rows.contains { $0.key == .name("Maps") }, "Fourth app stays in the heatmap")
+        XCTAssertFalse(AppsWeek(table: table, parts: [:], now: date(2026, 12, 8)).isCurrentWeek)
+    }
+
     // MARK: Snapshots
 
     func testSnapshots() throws {
@@ -202,8 +236,8 @@ final class AppsPageTests: XCTestCase {
             names[.name(name)] = name
         }
         let weekTable = UsageTable(period: week, now: date(2026, 12, 4), usage: usage, names: names,
-                                   coveredDays: Set(days), rowLimit: AppsWeek.topCount, calendar: calendar)
-        XCTAssertEqual(weekTable.rows.count, 5, "Only the top 5 apps")
+                                   coveredDays: Set(days), calendar: calendar)
+        XCTAssertEqual(weekTable.rows.count, apps.count, "Every app used this week is in the grid")
         let partMinutes: [String: [DayPart: Int]] = [
             "Safari": [.morning: 90, .afternoon: 60, .evening: 50],
             "YouTube": [.evening: 100, .overnight: 20, .afternoon: 20],
@@ -219,7 +253,9 @@ final class AppsPageTests: XCTestCase {
         }
         let weekContent = AppsWeek(table: weekTable, parts: topApps(byPart: partUsage, names: names),
                                    now: date(2026, 12, 4))
+        XCTAssertEqual(weekContent.ranking.count, 3)
         try snapshot("apps-week-dark", week: weekContent, width: 390, size: .large, scheme: .dark)
+        try snapshot("apps-week-se-dark", week: weekContent, width: 320, size: .large, scheme: .dark)
         try snapshot("apps-week-compact-dark", week: weekContent, width: 375, size: .large, scheme: .dark)
         try snapshot("apps-week-xxxl-dark", week: weekContent, width: 390, size: .xxxLarge, scheme: .dark)
         // The phone in Light appearance: still black and green.
@@ -238,7 +274,7 @@ final class AppsPageTests: XCTestCase {
 
     private func snapshot(_ name: String, week: AppsWeek, width: CGFloat,
                           size: DynamicTypeSize, scheme: ColorScheme) throws {
-        let view = AppsWeekContent(week: week, width: width)
+        let view = AppsWeekContent(week: week, width: width, initialPart: .morning)
             .bePresentAppearance()
             .frame(width: width, alignment: .top)
             .background(Theme.page)

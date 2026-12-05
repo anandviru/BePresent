@@ -90,6 +90,12 @@ struct TodayUsage {
     var pickupGoal: Int?
 
     var hasData: Bool { !hours.isEmpty }
+    /// Pickups by hour over the last 7 full days, for the Usual pickup
+    /// pattern chart.
+    var pickupPattern: PickupPattern {
+        if let history { return history.pickupPattern(over: history.lastSevenFullDays) }
+        return PickupPattern(hourTotals: busiestHour.hourPickups, dayCount: busiestHour.dayCount)
+    }
     var total: TimeInterval { hours.values.reduce(0, +) }
     /// Pickups today, or nil when Screen Time reported no segments for today.
     var pickups: Int? { hourPickups.isEmpty ? nil : hourPickups.values.reduce(0, +) }
@@ -261,8 +267,7 @@ struct TodayPageContent: View {
             if let history = usage.history {
                 TodayRhythmCard(data: history)
             }
-            BusiestHourCard(busiest: usage.busiestHour,
-                            caption: "Daily average for this hour over the last 7 full days.")
+            PickupPatternCard(pattern: usage.pickupPattern)
             Text("Usage breakdown")
                 .font(.title2.weight(.bold))
                 .accessibilityAddTraits(.isHeader)
@@ -274,10 +279,6 @@ struct TodayPageContent: View {
                 case .hourly: hourlySection(clock: clock)
                 case .timeOfDay: timeOfDaySection(clock: clock)
                 }
-            }
-            if let history = usage.history {
-                DailyUsageCalendar(data: history)
-                    .padding(.top, 8)
             }
         }
         .padding(.horizontal, Theme.pagePadding)
@@ -314,7 +315,7 @@ struct TodayPageContent: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 18)
+        .padding(.vertical, 14)
         .padding(.horizontal, 16)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
@@ -431,7 +432,7 @@ struct GoalRing: View {
     private let lineWidth: CGFloat = 2
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             ZStack {
                 Circle()
                     .stroke(state.trackColor, lineWidth: lineWidth)
@@ -442,7 +443,7 @@ struct GoalRing: View {
                         .rotationEffect(.degrees(-90))
                 }
                 Text(value ?? "–")
-                    .font(.system(size: 30, weight: .semibold))
+                    .font(.system(size: 26, weight: .semibold))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.4)
@@ -450,7 +451,7 @@ struct GoalRing: View {
                     .padding(.horizontal, 12)
             }
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 132)
+            .frame(maxWidth: 104)
             Text(label)
                 .font(.body)
                 .foregroundStyle(.secondary)
@@ -649,47 +650,5 @@ struct BusiestHour: Equatable {
     var averagePerDay: Int? {
         guard let hour = hours.first, dayCount > 0 else { return nil }
         return Int((Double(hourPickups[hour] ?? 0) / Double(dayCount)).rounded())
-    }
-}
-
-/// "Busiest hour: 8 AM–9 AM · 6 pickups a day", as a dark card.
-struct BusiestHourCard: View {
-    let busiest: BusiestHour
-    let caption: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Busiest hour")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            if let hour = busiest.hours.first, let average = busiest.averagePerDay {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("\(hourText(hour, uppercase: true))–\(hourText((hour + 1) % 24, uppercase: true))")
-                        .font(.title2.weight(.bold).monospacedDigit())
-                    Text("\(pickupText(average)) a day")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                if busiest.hours.count > 1 {
-                    Text("\(busiest.hours.count) hours tied for the most pickups.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Text(busiest.dayCount == 0 ? "No hourly data yet" : "No pickups recorded")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Text(caption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .accessibilityElement(children: .combine)
     }
 }
