@@ -144,6 +144,32 @@ struct HistoryData {
         return BusiestHour(hourPickups: totals, dayCount: full.count)
     }
 
+    /// Pickups by hour of the day, averaged over the full days in a range.
+    func pickupPattern(over range: [Date]? = nil) -> PickupPattern {
+        let full = completedDays(in: range)
+        var totals: [Int: Int] = [:]
+        for day in full {
+            for (hour, count) in hourPickups[day] ?? [:] { totals[hour, default: 0] += count }
+        }
+        return PickupPattern(hourTotals: totals, dayCount: full.count)
+    }
+
+    /// The 7 calendar days before today.
+    var lastSevenFullDays: [Date] {
+        (1...7).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
+            .map { calendar.startOfDay(for: $0) }
+    }
+
+    /// Each week's daily averages over its full days, oldest first. The
+    /// chart and the table both read these.
+    var weekPoints: [WeekPoint] {
+        weeks.map { week in
+            let average = dailyAverage(over: days(in: week))
+            return WeekPoint(week: week, duration: average?.duration, pickups: average?.pickups,
+                             isCurrent: week.end > now)
+        }
+    }
+
     /// The last 7 days, ending today.
     var recentDays: [Date] {
         Array(days.filter { $0 <= today }.suffix(7))
@@ -213,6 +239,9 @@ struct HistoryPageContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
+            Text("History")
+                .font(.largeTitle.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
             summaryPanel
             if !data.hasData {
                 Text("No Screen Time data for the past 4 weeks yet. iOS keeps about 4 weeks of history on this iPhone.")
@@ -220,48 +249,17 @@ struct HistoryPageContent: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let trend = data.weekTrend {
-                WeekTrendCard(trend: trend)
-            }
+            let points = data.weekPoints
+            WeeklyTrendCard(points: points, trend: data.weekTrend, calendar: data.calendar)
+            WeeklyAveragesTable(points: points, calendar: data.calendar)
+            PeakHourCard(pattern: data.pickupPattern())
             WeekRhythmSection(data: data)
-            BusiestHourCard(busiest: data.busiestHour,
-                            caption: "Daily average for this hour over the past 4 weeks, full days only.")
-            section("Weekly averages", subtitle: "Per day, full days only") { weekRows }
-            section("Last 7 days", subtitle: "Pickups each day, including today so far") {
-                PickupWeekChart(days: data.recentDays, counts: recentCounts)
-            }
-            section("Time of day", subtitle: "Average per day") { partGrid }
             DailyUsageCalendar(data: data, initialSelection: initialSelection)
         }
         .padding(.horizontal, Theme.pagePadding)
         .padding(.top, 12)
         // Room for the last section above the tab bar.
         .padding(.bottom, 40)
-    }
-
-    private var recentCounts: [Date: Int] {
-        var counts: [Date: Int] = [:]
-        for day in data.recentDays {
-            if case let .value(_, pickups) = data.day(day) { counts[day] = pickups }
-        }
-        return counts
-    }
-
-    private func section<Content: View>(_ title: LocalizedStringKey, subtitle: String,
-                                        @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.title2.weight(.bold))
-                    .accessibilityAddTraits(.isHeader)
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            content()
-        }
-        .padding(.top, 4)
     }
 
     // MARK: Summary
@@ -282,6 +280,9 @@ struct HistoryPageContent: View {
             spokenValue: pickups.map { "\($0.formatted()) a day on average" }
         )
         return VStack(spacing: 14) {
+            Text("Daily average · past 4 weeks")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
             Group {
                 if typeSize.isAccessibilitySize {
                     VStack(spacing: 24) { screenTime; pickupRing }
@@ -289,41 +290,11 @@ struct HistoryPageContent: View {
                     HStack(alignment: .top, spacing: 20) { screenTime; pickupRing }
                 }
             }
-            Text("Daily average · past 4 weeks")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 18)
+        .padding(.vertical, 14)
         .padding(.horizontal, 16)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-    }
-
-    // MARK: Weeks
-
-    private var weekRows: some View {
-        let averages = data.weeks.map { data.dailyAverage(over: data.days(in: $0)) }
-        let peak = averages.compactMap { $0?.duration }.max() ?? 0
-        return VStack(spacing: 8) {
-            ForEach(Array(zip(data.weeks, averages).enumerated()), id: \.offset) { _, pair in
-                WeekRow(week: pair.0, average: pair.1, peak: peak, calendar: data.calendar,
-                        isCurrent: pair.0.end > data.now)
-            }
-        }
-    }
-
-    // MARK: Time of day
-
-    private var partGrid: some View {
-        let summaries = DayPart.allCases.map { data.partAverage($0) }
-        let peak = summaries.compactMap(\.duration).max() ?? 0
-        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12),
-                            count: typeSize.isAccessibilitySize ? 1 : 2)
-        return LazyVGrid(columns: columns, spacing: 12) {
-            ForEach(Array(DayPart.allCases.enumerated()), id: \.element) { index, part in
-                DayPartTile(part: part, summary: summaries[index], peak: peak)
-            }
-        }
     }
 }
 
@@ -395,120 +366,6 @@ struct HistoryDayTile: View {
         case .unavailable: return "No Screen Time data"
         case .future: return "Upcoming"
         }
-    }
-}
-
-/// One week's daily averages with a bar against the busiest week.
-struct WeekRow: View {
-    let week: UsagePeriod
-    let average: (duration: TimeInterval, pickups: Double)?
-    let peak: TimeInterval
-    let calendar: Calendar
-    let isCurrent: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(isCurrent ? "This week" : shortLabel)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                if let average {
-                    Text(compactDuration(average.duration))
-                        .font(.headline.monospacedDigit())
-                    Text("· \(pickupText(Int(average.pickups.rounded())))")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("—").font(.headline).foregroundStyle(.secondary)
-                }
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.track.opacity(0.5))
-                    if let average, peak > 0 {
-                        Capsule().fill(Theme.accent)
-                            .frame(width: max(4, proxy.size.width * average.duration / peak))
-                    }
-                }
-            }
-            .frame(height: 6)
-            .accessibilityHidden(true)
-        }
-        .padding(14)
-        .background(Theme.neutralTile, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isCurrent ? "This week" : week.label(calendar: calendar))
-        .accessibilityValue(average.map {
-            "\(usageDuration($0.duration)) and \(pickupText(Int($0.pickups.rounded()))) a day on average"
-        } ?? "No full days with data")
-    }
-
-    /// "Nov 16–22" or "Nov 30 – Dec 6".
-    private var shortLabel: String {
-        let last = calendar.date(byAdding: .day, value: -1, to: week.end) ?? week.end
-        let start = week.start.formatted(.dateTime.month(.abbreviated).day())
-        if calendar.component(.month, from: week.start) == calendar.component(.month, from: last) {
-            return "\(start)–\(last.formatted(.dateTime.day()))"
-        }
-        return "\(start) – \(last.formatted(.dateTime.month(.abbreviated).day()))"
-    }
-}
-
-/// Pickups for each of the last 7 days as bars, busiest day highlighted.
-/// Moved from the old Pickups tab.
-struct PickupWeekChart: View {
-    let days: [Date]
-    /// Pickups per day; a missing day has no Screen Time data.
-    let counts: [Date: Int]
-
-    var body: some View {
-        let highest = days.compactMap { counts[$0] }.max() ?? 0
-        let busiest = days.filter { highest > 0 && counts[$0] == highest }
-
-        VStack(alignment: .leading, spacing: 10) {
-            if let latest = busiest.last {
-                Text("Peak: \(latest.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())) · \(pickupText(highest))")
-                    .font(.subheadline.weight(.semibold))
-                if busiest.count > 1 {
-                    Text("\(busiest.count) days tied for the most pickups.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Text(counts.isEmpty ? "No daily data yet" : "No pickups recorded")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Chart(days, id: \.self) { day in
-                let count = counts[day]
-                BarMark(
-                    x: .value("Day", day.formatted(.dateTime.weekday(.abbreviated))),
-                    y: .value("Pickups", count ?? 0)
-                )
-                .foregroundStyle(busiest.contains(day) ? Theme.accent : Theme.accent.opacity(0.45))
-                .cornerRadius(4)
-                .annotation(position: .top, spacing: 2) {
-                    if let count {
-                        Text(count.formatted())
-                            .font(.caption2.weight(.bold).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month().day()))
-                .accessibilityValue(count.map { pickupText($0) } ?? "No data")
-            }
-            .chartYScale(domain: 0...max(1, Double(highest) * 1.15))
-            .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
-            .frame(height: 150)
-            Text("A blank day has no data.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .padding(16)
-        .background(Theme.neutralTile, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }
 

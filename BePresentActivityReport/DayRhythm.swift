@@ -189,50 +189,6 @@ struct WeekTrendPill: View {
     }
 }
 
-/// The week-over-week change as two bars and one headline, without hours.
-struct WeekTrendCard: View {
-    let trend: WeekTrend
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: trend.symbol)
-                    .font(.title3.weight(.bold))
-                Text(trend.headline)
-                    .font(.title3.weight(.bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            .foregroundStyle(trend.color)
-            bar("Week before", value: trend.previous, color: Theme.track)
-            bar("Last 7 days", value: trend.recent, color: trend.direction == .up ? Theme.amber : Theme.accent)
-            Text("Daily screen time, full days only")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Daily screen time, last 7 days")
-        .accessibilityValue(trend.headline)
-    }
-
-    private func bar(_ title: String, value: TimeInterval, color: Color) -> some View {
-        let peak = max(trend.recent, trend.previous, 1)
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            GeometryReader { proxy in
-                Capsule().fill(color)
-                    .frame(width: max(6, proxy.size.width * value / peak))
-            }
-            .frame(height: 10)
-        }
-    }
-}
-
 /// A 4 AM-to-4 AM strip: green blocks for each used hour, a light line under
 /// the longest break, and optional sun and moon marks at the ends of the day.
 struct RhythmStrip: View {
