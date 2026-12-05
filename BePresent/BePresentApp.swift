@@ -215,60 +215,6 @@ struct RootView: View {
     }
 }
 
-/// Start or end a self-reported manual break. It lives in Settings now that
-/// History shows Screen Time trends.
-struct ManualBreakSection: View {
-    @ObservedObject var tracker: Tracker
-
-    private var manualToday: [BreakSession] {
-        tracker.state.sessions.filter {
-            $0.source == .manual && Calendar.current.isDateInToday($0.end)
-        }
-    }
-
-    var body: some View {
-        Section {
-            if let start = tracker.state.manualStart {
-                LabeledContent("Manual break in progress") {
-                    Text(start, style: .timer).monospacedDigit()
-                }
-                Button("End break") { tracker.finishManual() }
-            } else {
-                Button("Start a break") { tracker.startManual() }
-            }
-        } header: {
-            Text("Manual break")
-        } footer: {
-            Text("Today: \(manualToday.count) ended · \(durationText(manualToday.reduce(0) { $0 + $1.seconds })). Manual breaks are self-reported, not measured screen inactivity.")
-        }
-    }
-}
-
-/// Every recorded manual or observed break, newest first.
-struct BreakHistoryView: View {
-    @ObservedObject var tracker: Tracker
-
-    var body: some View {
-        List {
-            if tracker.state.sessions.isEmpty {
-                ContentUnavailableView("No breaks yet", systemImage: "leaf", description: Text("Your recorded breaks will appear here."))
-            }
-            ForEach(tracker.state.sessions) { session in
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(durationText(session.seconds)).font(.title3.weight(.medium))
-                    Text(session.source.rawValue).font(.subheadline)
-                    Text(session.end.formatted(date: .abbreviated, time: .shortened))
-                        .font(.caption).foregroundStyle(.secondary)
-                    if session.source == .protectedData {
-                        Text("Experimental · may be incomplete").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-        .navigationTitle("Breaks")
-    }
-}
-
 /// Private daily goals for the Today rings. Zero means no goal. Stored in the
 /// App Group so the Screen Time report extension can read them.
 struct DailyGoalsSection: View {
@@ -340,16 +286,11 @@ struct DailyGoalsSection: View {
 
 struct SettingsView: View {
     @ObservedObject var tracker: Tracker
-    @State private var confirmClear = false
     @State private var requesting = false
 
     var body: some View {
         Form {
             DailyGoalsSection()
-            ManualBreakSection(tracker: tracker)
-            Section {
-                NavigationLink("Break history") { BreakHistoryView(tracker: tracker) }
-            }
             Section("Notifications") {
                 Toggle("Break reminders", isOn: Binding(
                     get: { tracker.state.alerts },
@@ -377,21 +318,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            Section("Privacy") {
-                Text("Break history and diagnostic events stay on this device unless you choose to share the log.")
-                Button("Clear local activity", role: .destructive) { confirmClear = true }
-            }
-            Section("About") {
-                Text("Phone Time · 0.1 feasibility build")
-                Text("No account. No analytics SDK. No background tracking guarantees.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
         }
         .navigationTitle("Settings")
-        .confirmationDialog("Clear all activity?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Clear activity", role: .destructive) { tracker.clear() }
-        } message: {
-            Text("This deletes all recorded breaks and diagnostic events on this device.")
-        }
     }
 }

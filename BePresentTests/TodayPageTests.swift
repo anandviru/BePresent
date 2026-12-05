@@ -29,7 +29,6 @@ final class TodayPageTests: XCTestCase {
         hours[12] = 20 * 60 + 16 * 60  // keep the total at 2h 10m
         hourPickups[8, default: 0] += pickups - 20
         return TodayUsage(dayStart: dayStart, hours: hours, hourPickups: hourPickups, lastUpdated: now,
-                          busiestHour: BusiestHour(hourPickups: [8: 42, 12: 35, 21: 28], dayCount: 7),
                           screenTimeGoal: screenGoal.map { TimeInterval($0 * 60) },
                           pickupGoal: pickupGoal)
     }
@@ -145,6 +144,17 @@ final class TodayPageTests: XCTestCase {
         XCTAssertNil(BusiestHour(hourPickups: [3: 0], dayCount: 7).averagePerDay, "No pickups, no busiest hour")
     }
 
+    func testBusiestHourIsTodaySoFar() {
+        let now = time(14, 35)
+        let usage = sampleUsage(now: now)
+        // 8 AM: 3 sample pickups plus the 4 extra the sample adds there.
+        XCTAssertEqual(usage.busiestHour.hours, [8])
+        XCTAssertEqual(usage.busiestHour.averagePerDay, 7, "One day: the count itself")
+        let empty = TodayUsage(dayStart: dayStart, hours: [:], hourPickups: [:], lastUpdated: nil)
+        XCTAssertEqual(empty.busiestHour.hours, [])
+        XCTAssertEqual(empty.busiestHour.dayCount, 0)
+    }
+
     func testTimeOfDayIsTheDefault() {
         XCTAssertEqual(BreakdownMode.timeOfDay, TodayPageContent.defaultMode)
     }
@@ -228,18 +238,6 @@ final class TodayPageTests: XCTestCase {
         try snapshot("compact-9am-selected-dark", usage: base, now: now, width: 375, size: .large, scheme: .dark,
                      selection: 9, mode: .hourly)
         try snapshot("hourly-dark", usage: base, now: now, width: 375, size: .large, scheme: .dark, mode: .hourly)
-        var withCalendar = base
-        withCalendar.history = HistoryData(
-            now: now,
-            hours: (1...20).flatMap { daysBack -> [HourEntry] in
-                let day = calendar.date(byAdding: .day, value: -daysBack, to: dayStart)!
-                return [9, 13, 20].map { hour in
-                    HourEntry(start: calendar.date(byAdding: .hour, value: hour, to: day)!,
-                              duration: Double(20 + (daysBack * 7) % 50) * 60, pickups: 4)
-                }
-            },
-            lastUpdated: now, screenTimeGoal: 3 * 3600)
-        try snapshot("today-with-calendar-dark", usage: withCalendar, now: now, width: 390, size: .large, scheme: .dark)
         try snapshot("over-and-at-limit-dark",
                      usage: sampleUsage(now: now, screenGoal: 130, pickupGoal: 20, pickups: 24),
                      now: now, width: 375, size: .large, scheme: .dark)

@@ -1,7 +1,7 @@
 import DeviceActivity
 import SwiftUI
 
-/// "Time spent on Apps": which apps took the most time, and on which days.
+/// Apps: which apps took the most time this week, and on which days.
 /// The grid itself is drawn by the Screen Time report extension.
 @MainActor
 struct AppsView: View {
@@ -51,12 +51,6 @@ struct AppsView: View {
 
     private var header: some View {
         VStack(spacing: 14) {
-            Text("Time spent on Apps")
-                .font(.system(size: 27, weight: .bold))
-                .multilineTextAlignment(.center)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.top, 12)
-
             // Weekly only: the chevrons move one Monday-to-Sunday week.
             HStack(spacing: 12) {
                 chevron("chevron.left", label: "Previous week") {
@@ -75,6 +69,7 @@ struct AppsView: View {
             }
             .padding(.horizontal, Theme.pagePadding)
         }
+        .padding(.top, 8)
         .padding(.bottom, 12)
     }
 
