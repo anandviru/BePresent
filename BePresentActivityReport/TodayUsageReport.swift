@@ -269,6 +269,7 @@ struct TodayPageContent: View {
                 TodayHabitTiles(usage: usage, data: history)
             }
             BusiestHourTodayCard(usage: usage)
+            TodayByHourCard(usage: usage, now: fixedNow ?? Date())
             ChecksScrollsCard(data: usage.history?.checksAndScrolls)
             Text("Usage breakdown")
                 .font(.title2.weight(.bold))
