@@ -75,6 +75,17 @@ final class HistoryPageTests: XCTestCase {
         XCTAssertNil(data.dailyAverage(over: data.days(in: data.weeks[0])))
     }
 
+    func testBusiestHourAndLastSevenDays() {
+        let data = sample()
+        // 8 PM has 8 pickups on each of the 16 full days with data.
+        XCTAssertEqual(data.busiestHour.hours, [20])
+        XCTAssertEqual(data.busiestHour.dayCount, 17)
+        XCTAssertEqual(data.busiestHour.averagePerDay, Int((128.0 / 17).rounded()))
+        XCTAssertEqual(data.recentDays.count, 7)
+        XCTAssertEqual(data.recentDays.first, date(2026, 11, 27))
+        XCTAssertEqual(data.recentDays.last, date(2026, 12, 3), "Ends today")
+    }
+
     func testNoData() {
         let data = HistoryData(now: date(2026, 12, 3, 15), hours: [], lastUpdated: nil, calendar: calendar)
         XCTAssertFalse(data.hasData)

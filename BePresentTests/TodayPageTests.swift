@@ -29,6 +29,7 @@ final class TodayPageTests: XCTestCase {
         hours[12] = 20 * 60 + 16 * 60  // keep the total at 2h 10m
         hourPickups[8, default: 0] += pickups - 20
         return TodayUsage(dayStart: dayStart, hours: hours, hourPickups: hourPickups, lastUpdated: now,
+                          busiestHour: BusiestHour(hourPickups: [8: 42, 12: 35, 21: 28], dayCount: 7),
                           screenTimeGoal: screenGoal.map { TimeInterval($0 * 60) },
                           pickupGoal: pickupGoal)
     }
@@ -129,6 +130,25 @@ final class TodayPageTests: XCTestCase {
         XCTAssertEqual((0..<24).compactMap { clock.pickups(of: $0) }.reduce(0, +), 24, "Hours add up to the ring")
     }
 
+    // MARK: Busiest hour
+
+    func testBusiestHour() {
+        let busiest = BusiestHour(hourPickups: [8: 42, 12: 35, 21: 28], dayCount: 7)
+        XCTAssertEqual(busiest.hours, [8])
+        XCTAssertEqual(busiest.averagePerDay, 6)
+
+        let tied = BusiestHour(hourPickups: [9: 14, 20: 14], dayCount: 7)
+        XCTAssertEqual(tied.hours, [9, 20], "Ties listed earliest first")
+        XCTAssertEqual(tied.averagePerDay, 2)
+
+        XCTAssertEqual(BusiestHour(hourPickups: [:], dayCount: 0).hours, [])
+        XCTAssertNil(BusiestHour(hourPickups: [3: 0], dayCount: 7).averagePerDay, "No pickups, no busiest hour")
+    }
+
+    func testTimeOfDayIsTheDefault() {
+        XCTAssertEqual(BreakdownMode.timeOfDay, TodayPageContent.defaultMode)
+    }
+
     // MARK: Time of day
 
     func testDayPartsCoverEachHourOnce() {
@@ -205,7 +225,21 @@ final class TodayPageTests: XCTestCase {
         try snapshot("se-dark", usage: base, now: now, width: 320, size: .large, scheme: .dark)
         try snapshot("compact-xxxl-dark", usage: base, now: now, width: 375, size: .xxxLarge, scheme: .dark)
         try snapshot("compact-ax3-dark", usage: base, now: now, width: 375, size: .accessibility3, scheme: .dark)
-        try snapshot("compact-9am-selected-dark", usage: base, now: now, width: 375, size: .large, scheme: .dark, selection: 9)
+        try snapshot("compact-9am-selected-dark", usage: base, now: now, width: 375, size: .large, scheme: .dark,
+                     selection: 9, mode: .hourly)
+        try snapshot("hourly-dark", usage: base, now: now, width: 375, size: .large, scheme: .dark, mode: .hourly)
+        var withCalendar = base
+        withCalendar.history = HistoryData(
+            now: now,
+            hours: (1...20).flatMap { daysBack -> [HourEntry] in
+                let day = calendar.date(byAdding: .day, value: -daysBack, to: dayStart)!
+                return [9, 13, 20].map { hour in
+                    HourEntry(start: calendar.date(byAdding: .hour, value: hour, to: day)!,
+                              duration: Double(20 + (daysBack * 7) % 50) * 60, pickups: 4)
+                }
+            },
+            lastUpdated: now, screenTimeGoal: 3 * 3600)
+        try snapshot("today-with-calendar-dark", usage: withCalendar, now: now, width: 390, size: .large, scheme: .dark)
         try snapshot("over-and-at-limit-dark",
                      usage: sampleUsage(now: now, screenGoal: 130, pickupGoal: 20, pickups: 24),
                      now: now, width: 375, size: .large, scheme: .dark)
@@ -216,7 +250,7 @@ final class TodayPageTests: XCTestCase {
 
     private func snapshot(_ name: String, usage: TodayUsage, now: Date, width: CGFloat,
                           size: DynamicTypeSize, scheme: ColorScheme, selection: Int? = nil,
-                          mode: BreakdownMode = .hourly) throws {
+                          mode: BreakdownMode = TodayPageContent.defaultMode) throws {
         let view = TodayPageContent(usage: usage, fixedNow: now, initialSelection: selection, initialMode: mode)
             .bePresentAppearance()
             .frame(width: width)

@@ -64,24 +64,6 @@ extension ScreenTimeContent where Header == EmptyView {
     }
 }
 
-struct ScreenTimeReport: View {
-    let context: DeviceActivityReport.Context
-    let segment: DeviceActivityFilter.SegmentInterval
-    let height: CGFloat
-
-    var body: some View {
-        DeviceActivityReport(context, filter: DeviceActivityFilter(segment: segment))
-            .allowsHitTesting(false)
-            .frame(height: height)
-            .overlay {
-                // Keep swipes on the app's scroll view, including over the remote report.
-                Color.clear
-                    .contentShape(Rectangle())
-                    .accessibilityHidden(true)
-            }
-    }
-}
-
 @MainActor
 private final class ScreenTimeAccess: ObservableObject {
     static let shared = ScreenTimeAccess()
