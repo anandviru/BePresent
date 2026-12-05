@@ -293,12 +293,82 @@ struct HabitTile: View {
     }
 }
 
-/// The busiest hour so far today by minutes, over 24 bars with each hour's
-/// pickups printed at the top of its bar.
+// MARK: - Hour charts
+
+/// Sizes shared by the three hourly charts so their hours line up.
+enum HourChart {
+    static let gap: CGFloat = 2
+
+    /// Center of an hour's column across a width of 24 columns.
+    static func center(_ hour: Int, width: CGFloat) -> CGFloat {
+        (CGFloat(hour) + 0.5) * width / 24
+    }
+}
+
+/// Every hour as a bare number (12, 1 … 11, 12, 1 … 11), a thin line at noon,
+/// and AM and PM once under each half.
+struct HourNumberAxis: View {
+    var body: some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 0) {
+                ForEach(0..<24, id: \.self) { hour in
+                    Text("\(hour % 12 == 0 ? 12 : hour % 12)")
+                        .font(.system(size: 9).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            HStack(spacing: 0) {
+                Text("AM").frame(maxWidth: .infinity)
+                Text("PM").frame(maxWidth: .infinity)
+            }
+            .font(TodayType.chartLabel)
+            .foregroundStyle(.secondary)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The noon line drawn through a chart and its axis.
+struct NoonDivider: View {
+    var body: some View {
+        GeometryReader { proxy in
+            Rectangle()
+                .fill(Theme.track)
+                .frame(width: 1)
+                .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A chart area with the shared hour axis under it and the noon line through both.
+struct HourChartFrame<Content: View>: View {
+    let height: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 4) {
+            content()
+                .frame(height: height, alignment: .bottom)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1)
+                }
+            HourNumberAxis()
+        }
+        .overlay { NoonDivider() }
+    }
+}
+
+/// The busiest hour so far today by minutes, over 24 bars that show each
+/// hour's minutes inside the bar.
 struct BusiestHourTodayCard: View {
     let usage: TodayUsage
 
-    private let chartHeight: CGFloat = 76
+    private let chartHeight: CGFloat = 80
 
     var body: some View {
         let busiest = busiestHourToday(usage)
@@ -310,22 +380,23 @@ struct BusiestHourTodayCard: View {
             if let hour = busiest {
                 Text(hourRangeText(hour))
                     .font(TodayType.value.monospacedDigit())
-                Text("\(usageMinutes(usage.hours[hour] ?? 0)) · \(pickupText(usage.hourPickups[hour] ?? 0))")
+                Text("\(usageMinutes(usage.hours[hour] ?? 0)) · \(pickupText(usage.hourPickups[hour] ?? 0)) · bars show minutes used")
                     .font(TodayType.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("No phone use yet today")
                     .font(TodayType.caption)
                     .foregroundStyle(.secondary)
             }
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(0..<24, id: \.self) { hour in
-                    bar(hour: hour, peak: peak, isBusiest: hour == busiest)
+            HourChartFrame(height: chartHeight) {
+                HStack(alignment: .bottom, spacing: HourChart.gap) {
+                    ForEach(0..<24, id: \.self) { hour in
+                        bar(hour: hour, peak: peak, isBusiest: hour == busiest)
+                    }
                 }
             }
-            .frame(height: chartHeight, alignment: .bottom)
             .padding(.top, 10)
-            HourAxis(hours: [0, 6, 12, 18, 24], span: 0...24)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -334,15 +405,15 @@ struct BusiestHourTodayCard: View {
 
     @ViewBuilder
     private func bar(hour: Int, peak: TimeInterval, isBusiest: Bool) -> some View {
-        let minutes = usage.hours[hour] ?? 0
+        let duration = usage.hours[hour] ?? 0
         let pickups = usage.hourPickups[hour] ?? 0
-        if minutes > 0 || pickups > 0 {
+        if duration > 0 {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(isBusiest ? Theme.calm : Theme.accent.opacity(0.6))
-                .frame(height: max(16, chartHeight * minutes / peak))
+                .frame(height: max(16, chartHeight * duration / peak))
                 .overlay(alignment: .top) {
-                    Text("\(pickups)")
-                        .font(.system(size: 9, weight: .bold).monospacedDigit())
+                    Text("\(max(1, Int((duration / 60).rounded())))")
+                        .font(.system(size: 8, weight: .bold).monospacedDigit())
                         .foregroundStyle(isBusiest ? Theme.page : Color.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.5)
@@ -351,7 +422,7 @@ struct BusiestHourTodayCard: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(hourRangeText(hour))
-                .accessibilityValue("\(usageMinutes(minutes)), \(pickupText(pickups))")
+                .accessibilityValue("\(usageMinutes(duration)), \(pickupText(pickups))")
         } else {
             Rectangle()
                 .fill(Theme.neutralTile)
@@ -362,40 +433,104 @@ struct BusiestHourTodayCard: View {
     }
 }
 
-/// Hour labels spread under a chart: 12 AM, 6 AM, Noon, 6 PM, 12 AM.
-struct HourAxis: View {
-    let hours: [Int]
-    let span: ClosedRange<Int>
+/// Today by hour: screen time or pickups for each hour so far, as a line
+/// with a dot per hour, on the same hour axis as the bars above.
+struct TodayByHourCard: View {
+    let usage: TodayUsage
+    let now: Date
+    @State private var metric: TrendMetric = .screenTime
+
+    private let chartHeight: CGFloat = 120
 
     var body: some View {
-        GeometryReader { proxy in
-            ForEach(hours, id: \.self) { hour in
-                let fraction = CGFloat(hour - span.lowerBound) / CGFloat(max(1, span.upperBound - span.lowerBound))
-                Text(label(hour))
-                    .font(TodayType.chartLabel)
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Today by hour")
+                    .font(TodayType.cardTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Text(metric == .screenTime ? "Screen time each hour so far" : "Pickups each hour so far")
+                    .font(TodayType.caption)
                     .foregroundStyle(.secondary)
-                    .fixedSize()
-                    .position(x: min(max(fraction * proxy.size.width, 14), proxy.size.width - 14), y: 7)
             }
+            CapsulePicker(options: [("Screen time", TrendMetric.screenTime), ("Pickups", .pickups)],
+                          selection: $metric)
+            HourChartFrame(height: chartHeight) { chart }
         }
-        .frame(height: 14)
-        .accessibilityHidden(true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
-    private func label(_ hour: Int) -> String {
-        let normalized = hour % 24
-        return normalized == 12 ? "Noon" : hourText(normalized, uppercase: true)
+    /// Hours up to and including the current one.
+    private var shownHours: [Int] {
+        let dayStart = usage.dayStart
+        guard now >= dayStart else { return [] }
+        let current = min(23, Int(now.timeIntervalSince(dayStart) / 3_600))
+        return Array(0...current)
+    }
+
+    private func value(_ hour: Int) -> Double {
+        switch metric {
+        case .screenTime: return (usage.hours[hour] ?? 0) / 60
+        case .pickups: return Double(usage.hourPickups[hour] ?? 0)
+        }
+    }
+
+    /// A round top for the scale: minutes in steps of 15, pickups of 5.
+    private var top: Double {
+        let highest = shownHours.map(value).max() ?? 0
+        let step: Double = metric == .screenTime ? 15 : 5
+        return max(step, (highest / step).rounded(.up) * step)
+    }
+
+    private var chart: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = proxy.size.height
+            let scale = top
+            let step: Double = metric == .screenTime ? 15 : 5
+            let lines = Array(stride(from: step, through: scale, by: step))
+            let points = shownHours.map { hour in
+                CGPoint(x: HourChart.center(hour, width: width),
+                        y: height - CGFloat(value(hour) / scale) * (height - 8))
+            }
+            ZStack(alignment: .topLeading) {
+                ForEach(lines, id: \.self) { line in
+                    let y = height - CGFloat(line / scale) * (height - 8)
+                    Rectangle().fill(Color.white.opacity(0.06)).frame(width: width, height: 1).offset(y: y)
+                    Text(metric == .screenTime ? "\(Int(line))m" : "\(Int(line))")
+                        .font(.system(size: 8).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .offset(x: 1, y: y - 11)
+                }
+                Path { path in
+                    guard let first = points.first else { return }
+                    path.move(to: first)
+                    for point in points.dropFirst() { path.addLine(to: point) }
+                }
+                .stroke(Theme.calm, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                ForEach(Array(points.enumerated()), id: \.offset) { _, point in
+                    Circle().fill(Theme.calm).frame(width: 5, height: 5)
+                        .position(point)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(metric == .screenTime ? "Screen time by hour" : "Pickups by hour")
+        .accessibilityValue(shownHours.filter { value($0) > 0 }.map { hour in
+            metric == .screenTime ? "\(hourRangeText(hour)) \(usageMinutes(value(hour) * 60))"
+                : "\(hourRangeText(hour)) \(pickupText(Int(value(hour))))"
+        }.joined(separator: ", "))
     }
 }
 
 /// Today's pickups split into quick checks and scrolls: one split bar for the
-/// day, then each hour's pickups stacked (scroll blocks with their minutes,
-/// rings for checks) from the first pickup to now.
+/// day, then a stacked bar for every hour (checks below, scrolls above) with
+/// the counts inside.
 struct ChecksScrollsCard: View {
     let data: ChecksAndScrolls?
 
-    private let ring: CGFloat = 10
-    private let gap: CGFloat = 2
+    private let chartHeight: CGFloat = 96
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -412,8 +547,13 @@ struct ChecksScrollsCard: View {
             }
             if let data, data.pickups > 0 {
                 splitBar(data)
-                timeline(data)
+                HourChartFrame(height: chartHeight) { bars(data) }
+                    .padding(.top, 4)
                 legend
+                Text("A quick check is a pickup under 2 minutes; anything longer is a scroll.")
+                    .font(TodayType.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("No pickups yet today")
                     .font(TodayType.caption)
@@ -433,11 +573,11 @@ struct ChecksScrollsCard: View {
             HStack(spacing: 2) {
                 if data.checks > 0 {
                     Text("\(data.checks) \(data.checks == 1 ? "check" : "checks")")
-                        .foregroundStyle(Theme.calm)
+                        .foregroundStyle(Theme.page)
                         .padding(.leading, 10)
                         .frame(width: min(checkWidth, data.scrolls == 0 ? proxy.size.width : proxy.size.width - 72),
                                height: 26, alignment: .leading)
-                        .background(Theme.calm.opacity(0.22))
+                        .background(Theme.calm)
                 }
                 if data.scrolls > 0 {
                     Text("\(data.scrolls) \(data.scrolls == 1 ? "scroll" : "scrolls")")
@@ -457,93 +597,62 @@ struct ChecksScrollsCard: View {
         .accessibilityValue("\(data.checks) quick checks, \(data.scrolls) scrolls")
     }
 
-    private func blockHeight(_ duration: TimeInterval) -> CGFloat {
-        min(48, max(16, CGFloat(duration / 60) * 2.4))
-    }
-
-    private func columnHeight(_ sessions: HourSessions) -> CGFloat {
-        let blocks = sessions.scrolls.reduce(0) { $0 + blockHeight($1) }
-        let count = sessions.scrolls.count + sessions.checks
-        return blocks + CGFloat(sessions.checks) * ring + CGFloat(max(0, count - 1)) * gap
-    }
-
-    private func timeline(_ data: ChecksAndScrolls) -> some View {
-        let hours = Array(data.firstHour...data.lastHour)
-        let tallest = data.hours.map(columnHeight).max() ?? 0
-        return VStack(spacing: 6) {
-            HStack(alignment: .bottom, spacing: 3) {
-                ForEach(hours, id: \.self) { hour in
-                    column(data.sessions(at: hour))
+    private func bars(_ data: ChecksAndScrolls) -> some View {
+        let most = max(data.hours.map(\.pickups).max() ?? 1, 1)
+        let unit = min(14, (chartHeight - 4) / CGFloat(most))
+        return HStack(alignment: .bottom, spacing: HourChart.gap) {
+            ForEach(0..<24, id: \.self) { hour in
+                if let sessions = data.sessions(at: hour), sessions.pickups > 0 {
+                    VStack(spacing: 1) {
+                        segment(sessions.scrolls.count, unit: unit, fill: Theme.accent, text: .white)
+                        segment(sessions.checks, unit: unit, fill: Theme.calm, text: Theme.page)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(hourRangeText(hour))
+                    .accessibilityValue("\(sessions.checks) quick \(sessions.checks == 1 ? "check" : "checks"), \(sessions.scrolls.count) \(sessions.scrolls.count == 1 ? "scroll" : "scrolls")")
+                } else {
+                    Rectangle()
+                        .fill(Theme.neutralTile)
+                        .frame(height: 2)
                         .frame(maxWidth: .infinity)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(hourRangeText(hour))
-                        .accessibilityValue(spoken(data.sessions(at: hour)))
+                        .accessibilityHidden(true)
                 }
             }
-            .frame(height: max(60, tallest + 4), alignment: .bottom)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1)
-            }
-            HourAxis(hours: axisHours(hours), span: data.firstHour...(data.lastHour + 1))
         }
     }
 
-    /// Every other hour, or fewer on a long day, centered under its column.
-    private func axisHours(_ hours: [Int]) -> [Int] {
-        let step = hours.count > 12 ? 4 : 2
-        return hours.enumerated().filter { $0.offset % step == 0 }.map { $0.element }
-    }
-
     @ViewBuilder
-    private func column(_ sessions: HourSessions?) -> some View {
-        if let sessions {
-            VStack(spacing: gap) {
-                ForEach(0..<sessions.checks, id: \.self) { _ in
-                    Circle().strokeBorder(Theme.calm, lineWidth: 2).frame(width: ring, height: ring)
+    private func segment(_ count: Int, unit: CGFloat, fill: Color, text: Color) -> some View {
+        if count > 0 {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(fill)
+                .frame(height: CGFloat(count) * unit)
+                .overlay {
+                    if CGFloat(count) * unit >= 10 {
+                        Text("\(count)")
+                            .font(.system(size: 8, weight: .bold).monospacedDigit())
+                            .foregroundStyle(text)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                    }
                 }
-                ForEach(Array(sessions.scrolls.enumerated()), id: \.offset) { _, length in
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(Theme.accent)
-                        .frame(maxWidth: 24)
-                        .frame(height: blockHeight(length))
-                        .overlay {
-                            Text("\(max(2, Int((length / 60).rounded())))m")
-                                .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.6)
-                                .padding(.horizontal, 1)
-                        }
-                }
-            }
-        } else {
-            Color.clear.frame(height: 1)
         }
     }
 
     private var legend: some View {
         HStack(spacing: 16) {
             HStack(spacing: 6) {
-                Circle().strokeBorder(Theme.calm, lineWidth: 2).frame(width: ring, height: ring)
-                Text("Quick check (under 2 min)")
+                RoundedRectangle(cornerRadius: 2).fill(Theme.calm).frame(width: 12, height: 10)
+                Text("Quick checks")
             }
             HStack(spacing: 6) {
                 RoundedRectangle(cornerRadius: 2).fill(Theme.accent).frame(width: 12, height: 10)
-                Text("Scroll")
+                Text("Scrolls")
             }
         }
         .font(TodayType.caption)
         .foregroundStyle(.secondary)
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
         .accessibilityHidden(true)
-    }
-
-    private func spoken(_ sessions: HourSessions?) -> String {
-        guard let sessions else { return "No pickups" }
-        let minutes = sessions.scrolls.map { "\(max(2, Int(($0 / 60).rounded()))) minutes" }
-        var parts = ["\(sessions.checks) quick \(sessions.checks == 1 ? "check" : "checks")"]
-        if !minutes.isEmpty { parts.append("scrolls of \(minutes.joined(separator: ", "))") }
-        return parts.joined(separator: ", ")
     }
 }
