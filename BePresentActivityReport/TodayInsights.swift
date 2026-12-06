@@ -211,24 +211,6 @@ enum TodayType {
 
 // MARK: - Views
 
-/// "↘ 14% less than usual by 2:35 PM".
-struct UsualPacePill: View {
-    let pace: UsualPace
-    let calendar: Calendar
-
-    var body: some View {
-        Label(pace.headline(calendar: calendar), systemImage: pace.symbol)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(pace.color)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(pace.color.opacity(0.14), in: Capsule())
-            .accessibilityElement(children: .combine)
-    }
-}
-
 /// First pickup, longest break (with when), and time per pickup.
 struct TodayHabitTiles: View {
     let usage: TodayUsage
@@ -242,7 +224,7 @@ struct TodayHabitTiles: View {
             HabitTile(symbol: "sun.max.fill",
                       value: rhythm.map { clockText($0.firstPickup, calendar: data.calendar) },
                       caption: "First pickup", detail: nil),
-            HabitTile(symbol: "pause.circle.fill",
+            HabitTile(symbol: "pause.circle.fill", assetName: "Monk",
                       value: rhythm?.longestBreak.map { compactDuration($0.duration) },
                       caption: "Longest break",
                       detail: rhythm?.longestBreak.map { clockRangeText($0, calendar: data.calendar) }),
@@ -260,15 +242,15 @@ struct TodayHabitTiles: View {
 
 struct HabitTile: View {
     let symbol: String
+    /// An image from Monk.xcassets drawn instead of the SF Symbol.
+    var assetName: String? = nil
     let value: String?
     let caption: String
     let detail: String?
 
     var body: some View {
         VStack(spacing: 4) {
-            Image(systemName: symbol)
-                .font(.title3)
-                .foregroundStyle(Theme.calm)
+            icon
             Text(value ?? "—")
                 .font(TodayType.value.monospacedDigit())
                 .foregroundStyle(value == nil ? Color.secondary : Color.primary)
@@ -291,7 +273,26 @@ struct HabitTile: View {
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .accessibilityElement(children: .combine)
     }
+
+    @ViewBuilder private var icon: some View {
+        if let assetName {
+            // The monk from the app icon; same height as a .title3 symbol row.
+            Image(assetName, bundle: Bundle(for: ReportBundleToken.self))
+                .resizable()
+                .scaledToFit()
+                .frame(width: 26, height: 26)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundStyle(Theme.calm)
+        }
+    }
 }
+
+/// Finds the bundle these views were compiled into (the report extension,
+/// or the test bundle), where Monk.xcassets lives.
+final class ReportBundleToken {}
 
 // MARK: - Hour charts
 

@@ -298,25 +298,20 @@ struct TodayPageContent: View {
             label: "Screen time",
             state: GoalRingState(actual: usage.total, goal: usage.screenTimeGoal),
             spokenValue: usage.hasData ? usageDuration(usage.total) + " today" : nil,
-            diameter: 132
+            diameter: 168
         )
         let pickups = GoalRing(
             value: usage.pickups.map { $0.formatted() },
             label: "Pickups",
             state: GoalRingState(actual: Double(usage.pickups ?? 0), goal: usage.pickupGoal.map(Double.init)),
             spokenValue: usage.pickups.map { "\($0.formatted()) today" },
-            diameter: 132
+            diameter: 168
         )
-        return VStack(spacing: 16) {
-            Group {
-                if typeSize.isAccessibilitySize {
-                    VStack(spacing: 24) { screenTime; pickups }
-                } else {
-                    HStack(alignment: .top, spacing: 20) { screenTime; pickups }
-                }
-            }
-            if let history = usage.history, let pace = history.usualPace {
-                UsualPacePill(pace: pace, calendar: history.calendar)
+        return Group {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 24) { screenTime; pickups }
+            } else {
+                HStack(alignment: .top, spacing: 20) { screenTime; pickups }
             }
         }
         .frame(maxWidth: .infinity)
@@ -450,7 +445,7 @@ struct GoalRing: View {
                         .rotationEffect(.degrees(-90))
                 }
                 Text(value ?? "–")
-                    .font(.system(size: diameter >= 120 ? 32 : 26, weight: .semibold))
+                    .font(.system(size: diameter >= 160 ? 38 : diameter >= 120 ? 32 : 26, weight: .semibold))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.4)
