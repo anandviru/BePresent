@@ -18,6 +18,14 @@ struct TodayUsageReport: DeviceActivityReportScene {
         // Every hour of the 4 Monday-to-Sunday weeks, for the calendar.
         var entries: [HourEntry] = []
         let weekStart = calendar.date(byAdding: .day, value: -BusiestHour.dayCount, to: dayStart) ?? dayStart
+        // History cards use the 4 Monday-to-Sunday weeks; the host asks for
+        // 28 full days before today so the habits card has whole weeks too.
+        let calendarStart = UsagePeriod.containing(dayStart, kind: .week).shifted(by: -3).start
+        let habitStart = calendar.date(byAdding: .day, value: -TimeOfDayHabits.windowDays, to: dayStart) ?? dayStart
+        var appTotals: [AppIdentity: TimeInterval] = [:]
+        var appPartDays: [AppIdentity: [DayPart: Set<Date>]] = [:]
+        var appNames: [AppIdentity: String] = [:]
+        var habitDays = Set<Date>()
         var lastUpdated: Date?
 
         for await device in data {
@@ -28,11 +36,29 @@ struct TodayUsageReport: DeviceActivityReportScene {
                 // Hourly segments start on the hour, so each one lands in
                 // exactly one hour (and one part of the day).
                 let hour = calendar.component(.hour, from: start)
-                // Same pickup calculation as the rings and History.
-                let count = await pickups(in: segment)
-                entries.append(HourEntry(start: start, duration: segment.totalActivityDuration, pickups: count,
-                                         firstPickup: segment.firstPickup,
-                                         longestActivity: segment.longestActivity))
+                let inHabits = start >= habitStart && start < dayStart
+                let day = calendar.startOfDay(for: start)
+                if inHabits { habitDays.insert(day) }
+                // Same pickup calculation as pickups(in:), which History uses,
+                // in the same pass that notes which apps were used.
+                var count = segment.totalPickupsWithoutApplicationActivity
+                for await category in segment.categories {
+                    for await activity in category.applications {
+                        count += activity.numberOfPickups
+                        guard inHabits, activity.totalActivityDuration > 0,
+                              let id = AppIdentity(application: activity.application) else { continue }
+                        appTotals[id, default: 0] += activity.totalActivityDuration
+                        appPartDays[id, default: [:]][DayPart(hour: hour), default: []].insert(day)
+                        if appNames[id] == nil, let name = activity.application.localizedDisplayName {
+                            appNames[id] = name
+                        }
+                    }
+                }
+                if start >= calendarStart {
+                    entries.append(HourEntry(start: start, duration: segment.totalActivityDuration, pickups: count,
+                                             firstPickup: segment.firstPickup,
+                                             longestActivity: segment.longestActivity))
+                }
                 if start >= dayStart {
                     hours[hour, default: 0] += segment.totalActivityDuration
                     hourPickups[hour, default: 0] += count
@@ -57,7 +83,9 @@ struct TodayUsageReport: DeviceActivityReportScene {
                                  pickupGoal: pickupGoal > 0 ? pickupGoal : nil,
                                  bedtimeMinutes: Bedtime.minutes),
             screenTimeGoal: screenGoal > 0 ? TimeInterval(screenGoal * 60) : nil,
-            pickupGoal: pickupGoal > 0 ? pickupGoal : nil
+            pickupGoal: pickupGoal > 0 ? pickupGoal : nil,
+            habits: TimeOfDayHabits(totals: appTotals, partDays: appPartDays, names: appNames,
+                                    dayCount: habitDays.count)
         )
     }
 }
@@ -89,6 +117,8 @@ struct TodayUsage {
     /// Daily goals from Settings; nil when unset.
     var screenTimeGoal: TimeInterval?
     var pickupGoal: Int?
+    /// Top apps by part of the day over the last 28 full days.
+    var habits: TimeOfDayHabits?
 
     var hasData: Bool { !hours.isEmpty }
     /// Pickups by hour over the last 7 full days, for the Usual pickup
@@ -271,6 +301,9 @@ struct TodayPageContent: View {
             BusiestHourTodayCard(usage: usage)
             TodayByHourCard(usage: usage, now: fixedNow ?? Date())
             ChecksScrollsCard(data: usage.history?.checksAndScrolls)
+            if let habits = usage.habits, !habits.rows.isEmpty {
+                TimeOfDayHabitsCard(habits: habits)
+            }
             Text("Usage breakdown")
                 .font(.title2.weight(.bold))
                 .accessibilityAddTraits(.isHeader)

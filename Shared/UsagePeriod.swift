@@ -6,6 +6,8 @@ extension DeviceActivityReport.Context {
     static let appsWeek = Self("BePresent Apps Week")
     static let appsMonth = Self("BePresent Apps Month")
     static let appsYear = Self("BePresent Apps Year")
+    /// Summary tab: today's top apps and the last 4 weeks, in daily segments.
+    static let appsSummary = Self("BePresent Apps Summary")
 }
 
 /// Weekly, Monthly or Yearly on the Apps page.
