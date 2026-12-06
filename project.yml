@@ -14,7 +14,6 @@ targets:
       - Shared/PickupReportContext.swift
       - Shared/Theme.swift
       - Shared/UsagePeriod.swift
-      - Shared/AppsToCheck.swift
     dependencies:
       - target: BePresentActivityReport
         embed: true
@@ -50,7 +49,6 @@ targets:
       - Shared/PickupReportContext.swift
       - Shared/Theme.swift
       - Shared/UsagePeriod.swift
-      - Shared/AppsToCheck.swift
     info:
       path: BePresentActivityReport/Info.plist
       properties:
@@ -96,7 +94,6 @@ targets:
       - Shared/PickupReportContext.swift
       - Shared/Theme.swift
       - Shared/UsagePeriod.swift
-      - Shared/AppsToCheck.swift
     dependencies:
       - target: BePresent
     settings:

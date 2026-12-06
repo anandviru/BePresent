@@ -1,5 +1,4 @@
 import DeviceActivity
-import FamilyControls
 import ManagedSettings
 import SwiftUI
 
@@ -25,12 +24,23 @@ func sortedByUse(_ totals: [AppTotal]) -> [AppTotal] {
     }
 }
 
+/// "1 hr 20 min", "45 min", "2 hr".
+func longDuration(_ duration: TimeInterval) -> String {
+    if duration > 0 && duration < 60 { return "<1 min" }
+    let minutes = Int(duration / 60)
+    let hours = minutes / 60
+    let rest = minutes % 60
+    if hours == 0 { return "\(rest) min" }
+    return rest == 0 ? "\(hours) hr" : "\(hours) hr \(rest) min"
+}
+
 /// The Summary tab: today's top apps, and every app over the last 4 weeks.
 struct AppsSummary {
     /// Today plus the 27 days before it.
     static let windowDays = 28
-    static let todayCount = 3
-    static let listCount = 5
+    static let todayCount = 5
+    /// Apps under Most used; every other app is under Least used.
+    static let mostUsedCount = 5
 
     /// Today's most-used apps, most first.
     let today: [AppTotal]
@@ -38,43 +48,55 @@ struct AppsSummary {
     let apps: [AppTotal]
     /// Days Screen Time reported in the window.
     let dayCount: Int
-    /// How many apps were picked under "Choose apps to check"; nil before any pick.
-    let checkedCount: Int?
-    /// Picked apps with no recorded use in the window.
-    let unused: [ApplicationToken]
 
-    var mostUsed: [AppTotal] { Array(apps.prefix(Self.listCount)) }
-    var leastUsed: [AppTotal] { Array(apps.reversed().prefix(Self.listCount)) }
+    var mostUsed: [AppTotal] { Array(apps.prefix(Self.mostUsedCount)) }
+    /// Every app not under Most used, least first.
+    var leastUsed: [AppTotal] { Array(apps.dropFirst(Self.mostUsedCount).reversed()) }
 
     func perDay(_ app: AppTotal) -> TimeInterval { app.duration / Double(max(dayCount, 1)) }
 
-    init(today: [AppTotal], apps: [AppTotal], dayCount: Int, checked: [ApplicationToken]?) {
-        let used = sortedByUse(apps).filter { $0.duration > 0 }
+    init(today: [AppTotal], apps: [AppTotal], dayCount: Int) {
         self.today = Array(sortedByUse(today).filter { $0.duration > 0 }.prefix(Self.todayCount))
-        self.apps = used
+        self.apps = sortedByUse(apps).filter { $0.duration > 0 }
         self.dayCount = dayCount
-        self.checkedCount = checked?.count
-        let usedTokens = Set(used.compactMap { app -> ApplicationToken? in
-            if case let .token(token) = app.key { return token }
-            return nil
-        })
-        self.unused = (checked ?? []).filter { !usedTokens.contains($0) }
     }
 }
 
-/// The Monthly tab: each app's time over the last 30 days.
+/// The Monthly tab: each app's time over the last 30 days, by day and by
+/// part of the day.
 struct AppsMonth {
     static let dayCount = 30
-    /// Boxes in the treemap before the rest become "Other".
-    static let boxLimit = 9
-    /// Apps under this share of the total go into "Other".
-    static let minimumShare = 0.01
+    /// Apps with their own treemap box; the rest share Other.
+    static let boxLimit = 5
+    /// Below this share an app goes into Other even if it's in the top 5, so
+    /// every box is big enough for its full name.
+    static let minimumShare = 0.04
+    /// Apps in the weekly averages and time-of-day cards.
+    static let topCount = 5
+    /// Weeks in the weekly averages card.
+    static let weekCount = 4
 
     let apps: [AppTotal]
-    var total: TimeInterval { apps.reduce(0) { $0 + $1.duration } }
+    /// Time per app per local day.
+    let daily: [AppIdentity: [Date: TimeInterval]]
+    /// Time per app per part of the day.
+    let parts: [AppIdentity: [DayPart: TimeInterval]]
+    /// Local days that have ended and that Screen Time reported.
+    let fullDays: Set<Date>
+    let calendar: Calendar
 
-    init(apps: [AppTotal]) {
-        self.apps = sortedByUse(apps).filter { $0.duration > 0 }
+    var total: TimeInterval { apps.reduce(0) { $0 + $1.duration } }
+    var top: [AppTotal] { Array(apps.prefix(Self.topCount)) }
+
+    init(daily: [AppIdentity: [Date: TimeInterval]], parts: [AppIdentity: [DayPart: TimeInterval]],
+         names: [AppIdentity: String], fullDays: Set<Date>, calendar: Calendar = UsagePeriod.calendar) {
+        self.apps = sortedByUse(daily.map { key, days in
+            AppTotal(key: key, name: names[key], duration: days.values.reduce(0, +))
+        }).filter { $0.duration > 0 }
+        self.daily = daily
+        self.parts = parts
+        self.fullDays = fullDays
+        self.calendar = calendar
     }
 
     struct Box {
@@ -82,24 +104,77 @@ struct AppsMonth {
         let app: AppTotal?
         let duration: TimeInterval
         let share: Double
+        /// Apps in Other.
+        var count = 1
     }
 
-    /// The treemap boxes, biggest first, with small apps grouped as "Other".
+    /// The treemap boxes, biggest first, with the rest grouped as "Other".
     var boxes: [Box] {
         let total = self.total
         guard total > 0 else { return [] }
         var boxes: [Box] = []
         var other: TimeInterval = 0
+        var otherCount = 0
         for app in apps {
             let share = app.duration / total
             if boxes.count < Self.boxLimit && share >= Self.minimumShare {
                 boxes.append(Box(app: app, duration: app.duration, share: share))
             } else {
                 other += app.duration
+                otherCount += 1
             }
         }
-        if other > 0 { boxes.append(Box(app: nil, duration: other, share: other / total)) }
+        if other > 0 { boxes.append(Box(app: nil, duration: other, share: other / total, count: otherCount)) }
         return boxes
+    }
+
+    /// One week's average time per full day.
+    struct WeekAverage: Equatable {
+        let weekStart: Date
+        let perDay: TimeInterval
+    }
+
+    /// Up to the last 4 Monday-to-Sunday weeks with full days, oldest first:
+    /// the app's time per full day in each.
+    func weeklyAverages(for key: AppIdentity) -> [WeekAverage] {
+        var days: [Date: [Date]] = [:]
+        for day in fullDays {
+            let start = calendar.dateInterval(of: .weekOfYear, for: day)?.start ?? day
+            days[start, default: []].append(day)
+        }
+        let usage = daily[key] ?? [:]
+        return days.keys.sorted().suffix(Self.weekCount).map { start in
+            let weekDays = days[start] ?? []
+            let total = weekDays.reduce(0) { $0 + (usage[$1] ?? 0) }
+            return WeekAverage(weekStart: start, perDay: total / Double(max(weekDays.count, 1)))
+        }
+    }
+
+    /// Change from the previous week to the latest, as a fraction; nil
+    /// without two weeks or with no use in the earlier one.
+    static func change(_ weeks: [WeekAverage]) -> Double? {
+        guard weeks.count >= 2 else { return nil }
+        let previous = weeks[weeks.count - 2].perDay
+        guard previous > 0 else { return nil }
+        return (weeks[weeks.count - 1].perDay - previous) / previous
+    }
+
+    /// Share of an app's time in each part of the day.
+    func partShares(for key: AppIdentity) -> [DayPart: Double] {
+        let times = parts[key] ?? [:]
+        let total = times.values.reduce(0, +)
+        guard total > 0 else { return [:] }
+        return times.mapValues { $0 / total }
+    }
+
+    /// "Mostly evenings" or "Mornings and afternoons".
+    static func partLabel(_ shares: [DayPart: Double]) -> String? {
+        let ranked = DayPart.allCases.sorted { (shares[$0] ?? 0) > (shares[$1] ?? 0) }
+        guard let first = ranked.first, (shares[first] ?? 0) > 0 else { return nil }
+        if (shares[first] ?? 0) >= 0.45 { return "Mostly \(first.pluralName)" }
+        let second = ranked[1]
+        let pair = DayPart.allCases.filter { $0 == first || $0 == second }
+        return "\(pair[0].pluralName.capitalized) and \(pair[1].pluralName)"
     }
 }
 
@@ -152,36 +227,8 @@ func squarify(_ values: [Double], in rect: CGRect) -> [CGRect] {
     return result
 }
 
+
 // MARK: - Reports
-
-/// Adds up each app in daily segments: total time and pickups that began in it.
-private func appTotals(in data: DeviceActivityResults<DeviceActivityData>,
-                       calendar: Calendar) async -> (totals: [AppIdentity: (TimeInterval, Int)], names: [AppIdentity: String], days: Set<Date>) {
-    var totals: [AppIdentity: (TimeInterval, Int)] = [:]
-    var names: [AppIdentity: String] = [:]
-    var days = Set<Date>()
-    for await device in data {
-        for await segment in device.activitySegments {
-            let day = calendar.startOfDay(for: segment.dateInterval.start)
-            days.insert(day)
-            for await category in segment.categories {
-                for await activity in category.applications {
-                    guard let id = AppIdentity(application: activity.application) else { continue }
-                    let current = totals[id] ?? (0, 0)
-                    totals[id] = (current.0 + activity.totalActivityDuration, current.1 + activity.numberOfPickups)
-                    if names[id] == nil, let name = activity.application.localizedDisplayName {
-                        names[id] = name
-                    }
-                }
-            }
-        }
-    }
-    return (totals, names, days)
-}
-
-private func appList(_ totals: [AppIdentity: (TimeInterval, Int)], names: [AppIdentity: String]) -> [AppTotal] {
-    totals.map { AppTotal(key: $0.key, name: names[$0.key], duration: $0.value.0, opens: $0.value.1) }
-}
 
 struct AppsSummaryReport: DeviceActivityReportScene {
     let context: DeviceActivityReport.Context = .appsSummary
@@ -218,9 +265,10 @@ struct AppsSummaryReport: DeviceActivityReportScene {
             }
         }
         guard !days.isEmpty else { return nil }
-        let checked = AppsToCheck.load().map { Array($0.applicationTokens) }
-        return AppsSummary(today: appList(todays, names: names), apps: appList(window, names: names),
-                           dayCount: days.count, checked: checked)
+        func list(_ totals: [AppIdentity: (TimeInterval, Int)]) -> [AppTotal] {
+            totals.map { AppTotal(key: $0.key, name: names[$0.key], duration: $0.value.0, opens: $0.value.1) }
+        }
+        return AppsSummary(today: list(todays), apps: list(window), dayCount: days.count)
     }
 }
 
@@ -229,9 +277,36 @@ struct AppsMonthReport: DeviceActivityReportScene {
     let content: (AppsMonth?) -> AppsMonthPage
 
     func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> AppsMonth? {
-        let result = await appTotals(in: data, calendar: Calendar.current)
-        guard !result.days.isEmpty else { return nil }
-        return AppsMonth(apps: appList(result.totals, names: result.names))
+        let calendar = UsagePeriod.calendar
+        let today = calendar.startOfDay(for: Date())
+        var daily: [AppIdentity: [Date: TimeInterval]] = [:]
+        var parts: [AppIdentity: [DayPart: TimeInterval]] = [:]
+        var names: [AppIdentity: String] = [:]
+        var days = Set<Date>()
+        // The host asks for hourly segments over the last 30 days, so each
+        // one sits in one day and one part of the day.
+        for await device in data {
+            for await segment in device.activitySegments {
+                let start = segment.dateInterval.start
+                let day = calendar.startOfDay(for: start)
+                let part = DayPart(hour: calendar.component(.hour, from: start))
+                days.insert(day)
+                for await category in segment.categories {
+                    for await activity in category.applications {
+                        let duration = activity.totalActivityDuration
+                        guard duration > 0, let id = AppIdentity(application: activity.application) else { continue }
+                        daily[id, default: [:]][day, default: 0] += duration
+                        parts[id, default: [:]][part, default: 0] += duration
+                        if names[id] == nil, let name = activity.application.localizedDisplayName {
+                            names[id] = name
+                        }
+                    }
+                }
+            }
+        }
+        guard !days.isEmpty else { return nil }
+        return AppsMonth(daily: daily, parts: parts, names: names,
+                         fullDays: days.filter { $0 < today }, calendar: calendar)
     }
 }
 
@@ -262,12 +337,12 @@ struct AppsSummaryContent: View {
     var body: some View {
         VStack(spacing: 16) {
             MostUsedTodayCard(apps: summary.today)
-            YourAppsCard(summary: summary, initialFilter: initialFilter)
+            AppsUsedCard(summary: summary, initialFilter: initialFilter)
         }
         .padding(.horizontal, Theme.pagePadding)
         .padding(.top, 4)
-        // Room above the button and tab bar.
-        .padding(.bottom, 32)
+        // Room above the tab bar.
+        .padding(.bottom, 40)
     }
 }
 
@@ -293,10 +368,14 @@ struct AppsMonthContent: View {
     let month: AppsMonth
 
     var body: some View {
-        AppsTreemapCard(month: month)
-            .padding(.horizontal, Theme.pagePadding)
-            .padding(.top, 4)
-            .padding(.bottom, 40)
+        VStack(spacing: 16) {
+            AppsTreemapCard(month: month)
+            AppWeeklyAveragesCard(month: month)
+            AppPartsOfDayCard(month: month)
+        }
+        .padding(.horizontal, Theme.pagePadding)
+        .padding(.top, 4)
+        .padding(.bottom, 40)
     }
 }
 
@@ -305,12 +384,13 @@ struct AppsMonthContent: View {
 /// A thin bar on a shared scale: the leader fills the track.
 struct AppShareBar: View {
     let fraction: Double
+    var color: Color = Theme.calm
 
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(Theme.neutralTile)
-                Capsule().fill(Theme.calm)
+                Capsule().fill(color)
                     .frame(width: max(4, proxy.size.width * min(1, max(0, fraction))))
             }
         }
@@ -319,7 +399,24 @@ struct AppShareBar: View {
     }
 }
 
-/// Today's top 3 apps: time, times opened, and minutes per opening.
+/// An app's icon and full name; the name wraps rather than truncating.
+struct AppNameLabel: View {
+    let key: AppIdentity
+    let name: String?
+    var iconSize: CGFloat = 24
+    var font: Font = .subheadline.weight(.semibold)
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AppIcon(key: key, size: iconSize)
+            AppTitle(key: key, name: name)
+                .font(font)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Today's top 5 apps: time, times opened, and minutes per opening.
 struct MostUsedTodayCard: View {
     let apps: [AppTotal]
 
@@ -348,13 +445,12 @@ struct MostUsedTodayCard: View {
                     AppIcon(key: app.key, size: 30)
                     VStack(alignment: .leading, spacing: 3) {
                         AppTitle(key: app.key, name: app.name)
-                            .font(.body.weight(.semibold))
-                            .lineLimit(1)
+                            .font(.subheadline.weight(.semibold))
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(opensText(app))
                             .font(TodayType.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            .fixedSize(horizontal: false, vertical: true)
                         AppShareBar(fraction: app.duration / leader)
                             .padding(.top, 2)
                     }
@@ -363,7 +459,7 @@ struct MostUsedTodayCard: View {
                         .lineLimit(1)
                         .layoutPriority(1)
                 }
-                .padding(.vertical, 10)
+                .padding(.vertical, 9)
                 .overlay(alignment: .top) {
                     if index > 0 { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1) }
                 }
@@ -384,13 +480,12 @@ struct MostUsedTodayCard: View {
 }
 
 enum AppFilter: Hashable, CaseIterable {
-    case mostUsed, leastUsed, unused
+    case mostUsed, leastUsed
 
     var title: String {
         switch self {
         case .mostUsed: return "Most used"
         case .leastUsed: return "Least used"
-        case .unused: return "Unused"
         }
     }
 }
@@ -429,8 +524,9 @@ struct AppFilterPicker: View {
     }
 }
 
-/// Most used, least used and unused apps over the last 4 weeks.
-struct YourAppsCard: View {
+/// Most used and least used apps over the last 4 weeks: the top 5, then
+/// every other app.
+struct AppsUsedCard: View {
     let summary: AppsSummary
     @State private var filter: AppFilter
 
@@ -440,43 +536,28 @@ struct YourAppsCard: View {
     }
 
     var body: some View {
+        let apps = filter == .mostUsed ? summary.mostUsed : summary.leastUsed
+        let leader = max(apps.map(\.duration).max() ?? 0, 1)
         VStack(alignment: .leading, spacing: 0) {
-            Text("Your apps")
-                .font(.title2.weight(.bold))
-                .accessibilityAddTraits(.isHeader)
-            Text("Last 4 weeks")
+            AppFilterPicker(selection: $filter)
+            Text("Last 4 weeks · top \(AppsSummary.mostUsedCount) under Most used, every other app under Least used")
                 .font(TodayType.caption)
                 .foregroundStyle(.secondary)
-                .padding(.top, 2)
-            AppFilterPicker(selection: $filter)
-                .padding(.top, 12)
-            switch filter {
-            case .mostUsed: usedList(summary.mostUsed)
-            case .leastUsed: usedList(summary.leastUsed)
-            case .unused: unusedList
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+            if apps.isEmpty {
+                Text(filter == .mostUsed ? "No app use recorded." : "Every app you used is under Most used.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 12)
             }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-    }
-
-    @ViewBuilder private func usedList(_ apps: [AppTotal]) -> some View {
-        let leader = max(apps.map(\.duration).max() ?? 0, 1)
-        if apps.isEmpty {
-            Text("No app use recorded.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .padding(.top, 14)
-        }
-        VStack(spacing: 0) {
             ForEach(apps) { app in
                 HStack(spacing: 12) {
                     AppIcon(key: app.key, size: 30)
                     VStack(alignment: .leading, spacing: 5) {
                         AppTitle(key: app.key, name: app.name)
-                            .font(.body)
-                            .lineLimit(1)
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
                         AppShareBar(fraction: app.duration / leader)
                     }
                     Text("\(shortDuration(summary.perDay(app))) / day")
@@ -487,66 +568,16 @@ struct YourAppsCard: View {
                 .padding(.vertical, 8)
                 .accessibilityElement(children: .combine)
             }
+            .padding(.top, 4)
         }
-        .padding(.top, 8)
-    }
-
-    @ViewBuilder private var unusedList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let checked = summary.checkedCount, checked > 0 {
-                if summary.unused.isEmpty {
-                    Text("Every app you picked was used")
-                        .font(.title3.weight(.bold))
-                    Text("\(checked) selected \(checked == 1 ? "app" : "apps")")
-                        .font(TodayType.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 2)
-                } else {
-                    Text("No recorded use in \(AppsSummary.windowDays) days")
-                        .font(.title3.weight(.bold))
-                    Text("\(summary.unused.count) of \(checked) selected apps")
-                        .font(TodayType.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 2)
-                    ForEach(Array(summary.unused.enumerated()), id: \.offset) { index, token in
-                        HStack(spacing: 12) {
-                            AppIcon(key: .token(token), size: 34)
-                            AppTitle(key: .token(token), name: nil)
-                                .font(.body.weight(.semibold))
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            Text("0 min")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 9)
-                        .overlay(alignment: .bottom) {
-                            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-                        }
-                        .padding(.top, index == 0 ? 8 : 0)
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-                Text("iPhone doesn't let one app delete another. To remove an app, press and hold its icon on the Home Screen and tap Remove App.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 12)
-            } else {
-                Text("Find apps you never open")
-                    .font(.title3.weight(.bold))
-                Text("Screen Time only reports apps you used, so pick the apps to watch with Choose apps to check below.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
-            }
-        }
-        .padding(.top, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }
 
-/// Last 30 days as a treemap: bigger, brighter box = more time.
+/// Last 30 days as a treemap: bigger, brighter box = more time. The top 5
+/// apps get boxes with their full names; the rest share Other.
 struct AppsTreemapCard: View {
     let month: AppsMonth
     static let height: CGFloat = 340
@@ -572,18 +603,6 @@ struct AppsTreemapCard: View {
             }
             .frame(height: Self.height)
             .padding(.top, 12)
-            HStack(spacing: 6) {
-                Text("Less")
-                ForEach([0.0, 0.06, 0.12, 0.3], id: \.self) { share in
-                    RoundedRectangle(cornerRadius: 3).fill(TreemapBox.fill(share: share))
-                        .frame(width: 16, height: 10)
-                }
-                Text("More")
-            }
-            .font(TodayType.chartLabel)
-            .foregroundStyle(.secondary)
-            .padding(.top, 12)
-            .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -600,8 +619,7 @@ struct TreemapBox: View {
         switch share {
         case 0.25...: return Theme.calm
         case 0.1...: return Theme.accent
-        case 0.05...: return Color(red: 46 / 255, green: 90 / 255, blue: 62 / 255)
-        default: return Color(red: 31 / 255, green: 58 / 255, blue: 41 / 255)
+        default: return Color(red: 46 / 255, green: 90 / 255, blue: 62 / 255)
         }
     }
 
@@ -609,31 +627,32 @@ struct TreemapBox: View {
         let width = max(0, frame.width - gap * 2)
         let height = max(0, frame.height - gap * 2)
         let bright = box.app != nil && box.share >= 0.25
+        let large = width > 110 && height > 60
         VStack(alignment: .leading, spacing: 2) {
-            if width > 46 && height > 26 {
-                Group {
-                    if let app = box.app {
-                        AppTitle(key: app.key, name: app.name)
-                    } else {
-                        Text("Other")
-                    }
+            Group {
+                if let app = box.app {
+                    AppTitle(key: app.key, name: app.name)
+                } else {
+                    Text("Other · \(box.count) \(box.count == 1 ? "app" : "apps")")
                 }
-                .font(.system(size: width > 90 && height > 50 ? 15 : 11, weight: .semibold))
+            }
+            .font(.system(size: large ? 15 : 12, weight: .semibold))
+            // Wrap, then shrink, but never cut the name off.
+            .lineLimit(3)
+            .minimumScaleFactor(0.5)
+            .fixedSize(horizontal: false, vertical: true)
+            Text("\(roundedDuration(box.duration)) · \(Int((box.share * 100).rounded()))%")
+                .font(.system(size: large ? 12 : 10).monospacedDigit())
+                .opacity(0.85)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-            }
-            if width > 70 && height > 46 {
-                Text("\(roundedDuration(box.duration)) · \(Int((box.share * 100).rounded()))%")
-                    .font(.caption.monospacedDigit())
-                    .opacity(0.85)
-                    .lineLimit(1)
-            }
         }
         .foregroundStyle(bright ? Color.black : Color.white)
-        .padding(7)
+        .padding(6)
         .frame(width: width, height: height, alignment: .topLeading)
         .background(box.app == nil ? Theme.neutralTile : Self.fill(share: box.share),
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipped()
         .offset(x: frame.minX + gap, y: frame.minY + gap)
         .accessibilityElement(children: .combine)
         .accessibilityValue("\(spokenDuration(box.duration)), \(Int((box.share * 100).rounded())) percent")
@@ -646,7 +665,161 @@ func roundedDuration(_ duration: TimeInterval) -> String {
     return shortDuration(duration)
 }
 
-/// The week's top 5 apps, each with a small bar per day.
+/// Each top app's time per full day in each of the last 4 weeks, and the
+/// change against the week before.
+struct AppWeeklyAveragesCard: View {
+    let month: AppsMonth
+
+    var body: some View {
+        let peak = max(month.top.flatMap { month.weeklyAverages(for: $0.key).map(\.perDay) }.max() ?? 0, 60)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Weekly averages by app")
+                .font(TodayType.cardTitle)
+                .accessibilityAddTraits(.isHeader)
+            Text("Time per day for your top \(AppsMonth.topCount) apps, full days only")
+                .font(TodayType.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+            ForEach(month.top) { app in
+                let weeks = month.weeklyAverages(for: app.key)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        AppNameLabel(key: app.key, name: app.name)
+                        Spacer(minLength: 8)
+                        changeText(AppsMonth.change(weeks))
+                    }
+                    HStack(spacing: 8) {
+                        ForEach(weeks.indices, id: \.self) { index in
+                            let latest = index == weeks.count - 1
+                            VStack(spacing: 4) {
+                                Text(longDuration(weeks[index].perDay))
+                                    .font(.system(size: 11, weight: latest ? .semibold : .regular).monospacedDigit())
+                                    .foregroundStyle(latest ? Color.primary : Color.secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                AppShareBar(fraction: weeks[index].perDay / peak,
+                                            color: latest ? Theme.calm : Theme.accent)
+                                Text(weeks[index].weekStart.formatted(.dateTime.month(.abbreviated).day()))
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+                .padding(.vertical, 10)
+                .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1) }
+                .accessibilityElement(children: .combine)
+            }
+            .padding(.top, 6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    @ViewBuilder private func changeText(_ change: Double?) -> some View {
+        if let change {
+            let percent = Int((abs(change) * 100).rounded())
+            if percent == 0 {
+                Text("Same as last week").foregroundStyle(.secondary)
+            } else {
+                Text("\(change < 0 ? "↓" : "↑") \(percent)% vs last week")
+                    .foregroundStyle(change < 0 ? Theme.calm : Theme.amber)
+            }
+        }
+    }
+}
+
+/// Each top app's time split by part of the day.
+struct AppPartsOfDayCard: View {
+    let month: AppsMonth
+
+    static func color(_ part: DayPart) -> Color {
+        switch part {
+        case .overnight: return Color(red: 58 / 255, green: 74 / 255, blue: 107 / 255)
+        case .morning: return Color(red: 201 / 255, green: 165 / 255, blue: 74 / 255)
+        case .afternoon: return Theme.accent
+        case .evening: return Theme.calm
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("When you use your top apps")
+                .font(TodayType.cardTitle)
+                .accessibilityAddTraits(.isHeader)
+            Text("Share of each app's time by part of day · last \(AppsMonth.dayCount) days")
+                .font(TodayType.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+            ForEach(month.top) { app in
+                let shares = month.partShares(for: app.key)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        AppNameLabel(key: app.key, name: app.name)
+                        Spacer(minLength: 8)
+                        if let label = AppsMonth.partLabel(shares) {
+                            Text(label)
+                                .font(TodayType.caption)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                    shareBar(shares)
+                }
+                .padding(.vertical, 10)
+                .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1) }
+                .accessibilityElement(children: .combine)
+            }
+            .padding(.top, 6)
+            HStack(spacing: 12) {
+                ForEach(DayPart.allCases) { part in
+                    HStack(spacing: 5) {
+                        RoundedRectangle(cornerRadius: 3).fill(Self.color(part)).frame(width: 12, height: 10)
+                        Text(part.title)
+                    }
+                }
+            }
+            .font(TodayType.chartLabel)
+            .foregroundStyle(.secondary)
+            .padding(.top, 10)
+            .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private func shareBar(_ shares: [DayPart: Double]) -> some View {
+        GeometryReader { proxy in
+            let parts = DayPart.allCases.filter { (shares[$0] ?? 0) > 0 }
+            let gaps = CGFloat(max(parts.count - 1, 0))
+            HStack(spacing: 1) {
+                ForEach(parts) { part in
+                    let share = shares[part] ?? 0
+                    let width = max(2, (proxy.size.width - gaps) * share)
+                    ZStack {
+                        Rectangle().fill(Self.color(part))
+                        if share >= 0.12 {
+                            Text("\(Int((share * 100).rounded()))%")
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(part == .overnight || part == .afternoon ? Color.white : Color.black)
+                        }
+                    }
+                    .frame(width: width)
+                }
+            }
+        }
+        .frame(height: 20)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .accessibilityLabel(DayPart.allCases.map { "\($0.title) \(Int(((shares[$0] ?? 0) * 100).rounded())) percent" }
+            .joined(separator: ", "))
+    }
+}
+
+/// The week's top 5 apps, each with a bar and minutes for every day.
 struct TopAppsWeekCard: View {
     let table: UsageTable<AppIdentity>
     let isCurrentWeek: Bool
@@ -659,25 +832,24 @@ struct TopAppsWeekCard: View {
             Text(isCurrentWeek ? "Top apps this week" : "Top apps that week")
                 .font(TodayType.cardTitle)
                 .accessibilityAddTraits(.isHeader)
-            Text("Each bar is one day, Monday to Sunday")
+            Text("Time per day, Monday to Sunday")
                 .font(TodayType.caption)
                 .foregroundStyle(.secondary)
                 .padding(.top, 2)
             ForEach(rows) { row in
-                HStack(spacing: 12) {
-                    AppIcon(key: row.key, size: 30)
-                    VStack(alignment: .leading, spacing: 2) {
-                        AppTitle(key: row.key, name: row.name)
-                            .font(.body.weight(.medium))
-                            .lineLimit(1)
-                        Text(shortDuration(row.total))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        AppNameLabel(key: row.key, name: row.name)
+                        Spacer(minLength: 8)
+                        Text(longDuration(row.total))
                             .font(TodayType.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .layoutPriority(1)
                     }
-                    Spacer(minLength: 8)
                     dayBars(row: row, peak: peak)
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, 10)
+                .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1) }
                 .accessibilityElement(children: .combine)
                 .accessibilityValue("\(spokenDuration(row.total)) this week")
             }
@@ -694,23 +866,39 @@ struct TopAppsWeekCard: View {
     }
 
     private func dayBars(row: UsageTable<AppIdentity>.Row, peak: TimeInterval) -> some View {
-        VStack(spacing: 2) {
-            HStack(alignment: .bottom, spacing: 3) {
+        let barHeight: CGFloat = 38
+        return VStack(spacing: 3) {
+            HStack(alignment: .bottom, spacing: 5) {
                 ForEach(row.cells.indices, id: \.self) { index in
-                    let duration = Self.value(row.cells[index])
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(duration > 0 ? Theme.accent : Theme.neutralTile)
-                        .frame(width: 11, height: max(2, 26 * duration / peak))
+                    let cell = row.cells[index]
+                    let duration = Self.value(cell)
+                    VStack(spacing: 2) {
+                        switch cell {
+                        case .value:
+                            Text(shortDuration(duration))
+                                .font(.system(size: 10).monospacedDigit())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                        case .unavailable:
+                            Text("–").font(.system(size: 10)).foregroundStyle(.secondary)
+                        case .future:
+                            Text(" ").font(.system(size: 10))
+                        }
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(duration > 0 ? Theme.accent : Theme.neutralTile)
+                            .frame(height: max(2, barHeight * duration / peak))
+                    }
+                    .frame(maxWidth: .infinity)
                 }
             }
-            .frame(height: 26, alignment: .bottom)
-            HStack(spacing: 3) {
+            .frame(height: barHeight + 16, alignment: .bottom)
+            HStack(spacing: 5) {
                 ForEach(table.columns.indices, id: \.self) { index in
                     Text(table.columns[index].start.formatted(.dateTime.weekday(.narrow)))
-                        .frame(width: 11)
+                        .frame(maxWidth: .infinity)
                 }
             }
-            .font(.system(size: 9))
+            .font(.system(size: 10))
             .foregroundStyle(.secondary)
         }
         .accessibilityHidden(true)

@@ -1,5 +1,4 @@
 import DeviceActivity
-import FamilyControls
 import SwiftUI
 
 /// The Apps page: a Summary tab (today's top apps and the last 4 weeks) and a
@@ -13,9 +12,6 @@ struct AppsView: View {
     @State private var tab = Tab.summary
     @State private var detail = Detail.weekly
     @State private var period = UsagePeriod.containing(.now, kind: .week)
-    @State private var showingPicker = false
-    @State private var selection = AppsToCheck.load() ?? FamilyActivitySelection(includeEntireCategory: true)
-    @State private var selectionVersion = 0
     @Environment(\.scenePhase) private var scenePhase
     @State private var foregroundReloads = 0
     @State private var wasInBackground = false
@@ -26,36 +22,26 @@ struct AppsView: View {
             ScreenTimeContent(promptPadding: Theme.pagePadding) {
                 EmptyView()
             } content: {
-                VStack(spacing: 0) {
-                    TimelineView(.everyMinute) { timeline in
-                        // Today moves at midnight; keep the report's "now" fresh.
-                        let day = Calendar.current.startOfDay(for: timeline.date)
-                        ZStack(alignment: .top) {
-                            ProgressView()
-                                .padding(.top, 60)
-                                .accessibilityHidden(true)
-                            report(day: day)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                        // A new report for every tab, range and pick of apps, so
-                        // what's shown always matches the controls.
-                        .id(ReportKey(tab: tab, detail: detail, period: period, day: day,
-                                      reload: foregroundReloads, selection: selectionVersion))
+                TimelineView(.everyMinute) { timeline in
+                    // Today moves at midnight; keep the report's "now" fresh.
+                    let day = Calendar.current.startOfDay(for: timeline.date)
+                    ZStack(alignment: .top) {
+                        ProgressView()
+                            .padding(.top, 60)
+                            .accessibilityHidden(true)
+                        report(day: day)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    if tab == .summary {
-                        chooseAppsButton
-                    }
+                    // A new report for every tab and range, so what's shown
+                    // always matches the controls.
+                    .id(ReportKey(tab: tab, detail: detail, period: period, day: day,
+                                  reload: foregroundReloads))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .background(Theme.page.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .familyActivityPicker(isPresented: $showingPicker, selection: $selection)
-        .onChange(of: selection) { _, picked in
-            AppsToCheck.save(picked)
-            selectionVersion += 1
-        }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background:
@@ -81,10 +67,10 @@ struct AppsView: View {
         case (.details, .weekly):
             DeviceActivityReport(.appsWeek, filter: DeviceActivityFilter(segment: .hourly(during: period.interval)))
         case (.details, .monthly):
-            // The last 30 days, today included.
+            // The last 30 days, today included, by hour for the parts of the day.
             let start = calendar.date(byAdding: .day, value: -29, to: day) ?? day
             DeviceActivityReport(.appsMonth, filter: DeviceActivityFilter(
-                segment: .daily(during: DateInterval(start: start, end: dayEnd))))
+                segment: .hourly(during: DateInterval(start: start, end: dayEnd))))
         }
     }
 
@@ -156,27 +142,6 @@ struct AppsView: View {
         }
     }
 
-    /// Opens Apple's app picker. iOS doesn't tell apps what's installed, so
-    /// the apps to check for no use are picked here once.
-    private var chooseAppsButton: some View {
-        Button {
-            showingPicker = true
-        } label: {
-            Text(selection.applicationTokens.isEmpty
-                 ? "Choose apps to check"
-                 : "Choose apps to check · \(selection.applicationTokens.count) picked")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Theme.calm)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .background(Theme.accent.opacity(0.25), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, Theme.pagePadding)
-        .padding(.vertical, 8)
-        .background(Theme.page)
-    }
-
     private func chevron(_ symbol: String, label: String, enabled: Bool = true,
                          action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -198,6 +163,5 @@ struct AppsView: View {
         let period: UsagePeriod
         let day: Date
         let reload: Int
-        let selection: Int
     }
 }
