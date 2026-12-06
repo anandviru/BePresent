@@ -688,6 +688,7 @@ struct AppWeeklyAveragesCard: View {
                         AppNameLabel(key: app.key, name: app.name)
                         Spacer(minLength: 8)
                         changeText(AppsMonth.change(weeks))
+                            .font(TodayType.caption)
                     }
                     HStack(spacing: 8) {
                         ForEach(weeks.indices, id: \.self) { index in
