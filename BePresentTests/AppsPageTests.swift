@@ -274,7 +274,7 @@ final class AppsPageTests: XCTestCase {
 
     private func snapshot(_ name: String, week: AppsWeek, width: CGFloat,
                           size: DynamicTypeSize, scheme: ColorScheme) throws {
-        let view = AppsWeekContent(week: week, width: width, initialPart: .morning)
+        let view = AppsWeekContent(week: week, width: width)
             .bePresentAppearance()
             .frame(width: width, alignment: .top)
             .background(Theme.page)
