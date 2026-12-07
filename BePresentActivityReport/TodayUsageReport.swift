@@ -18,14 +18,8 @@ struct TodayUsageReport: DeviceActivityReportScene {
         // Every hour of the 4 Monday-to-Sunday weeks, for the calendar.
         var entries: [HourEntry] = []
         let weekStart = calendar.date(byAdding: .day, value: -BusiestHour.dayCount, to: dayStart) ?? dayStart
-        // History cards use the 4 Monday-to-Sunday weeks; the host asks for
-        // 28 full days before today so the habits card has whole weeks too.
+        // History cards use the 4 Monday-to-Sunday weeks.
         let calendarStart = UsagePeriod.containing(dayStart, kind: .week).shifted(by: -3).start
-        let habitStart = calendar.date(byAdding: .day, value: -TimeOfDayHabits.windowDays, to: dayStart) ?? dayStart
-        var appTotals: [AppIdentity: TimeInterval] = [:]
-        var appPartDays: [AppIdentity: [DayPart: Set<Date>]] = [:]
-        var appNames: [AppIdentity: String] = [:]
-        var habitDays = Set<Date>()
         var lastUpdated: Date?
 
         for await device in data {
@@ -36,24 +30,8 @@ struct TodayUsageReport: DeviceActivityReportScene {
                 // Hourly segments start on the hour, so each one lands in
                 // exactly one hour (and one part of the day).
                 let hour = calendar.component(.hour, from: start)
-                let inHabits = start >= habitStart && start < dayStart
-                let day = calendar.startOfDay(for: start)
-                if inHabits { habitDays.insert(day) }
-                // Same pickup calculation as pickups(in:), which History uses,
-                // in the same pass that notes which apps were used.
-                var count = segment.totalPickupsWithoutApplicationActivity
-                for await category in segment.categories {
-                    for await activity in category.applications {
-                        count += activity.numberOfPickups
-                        guard inHabits, activity.totalActivityDuration > 0,
-                              let id = AppIdentity(application: activity.application) else { continue }
-                        appTotals[id, default: 0] += activity.totalActivityDuration
-                        appPartDays[id, default: [:]][DayPart(hour: hour), default: []].insert(day)
-                        if appNames[id] == nil, let name = activity.application.localizedDisplayName {
-                            appNames[id] = name
-                        }
-                    }
-                }
+                // Same pickup calculation as the rings and History.
+                let count = await pickups(in: segment)
                 if start >= calendarStart {
                     entries.append(HourEntry(start: start, duration: segment.totalActivityDuration, pickups: count,
                                              firstPickup: segment.firstPickup,
@@ -83,9 +61,7 @@ struct TodayUsageReport: DeviceActivityReportScene {
                                  pickupGoal: pickupGoal > 0 ? pickupGoal : nil,
                                  bedtimeMinutes: Bedtime.minutes),
             screenTimeGoal: screenGoal > 0 ? TimeInterval(screenGoal * 60) : nil,
-            pickupGoal: pickupGoal > 0 ? pickupGoal : nil,
-            habits: TimeOfDayHabits(totals: appTotals, partDays: appPartDays, names: appNames,
-                                    dayCount: habitDays.count)
+            pickupGoal: pickupGoal > 0 ? pickupGoal : nil
         )
     }
 }
@@ -117,8 +93,6 @@ struct TodayUsage {
     /// Daily goals from Settings; nil when unset.
     var screenTimeGoal: TimeInterval?
     var pickupGoal: Int?
-    /// Top apps by part of the day over the last 28 full days.
-    var habits: TimeOfDayHabits?
 
     var hasData: Bool { !hours.isEmpty }
     /// Pickups by hour over the last 7 full days, for the Usual pickup
@@ -252,6 +226,12 @@ struct DayPartSummary: Equatable {
     let pickups: Int?
 }
 
+/// The two halves of the Today page below the rings.
+enum TodaySection: Hashable {
+    case overview
+    case details
+}
+
 enum BreakdownMode: Hashable {
     case hourly
     case timeOfDay
@@ -284,26 +264,38 @@ struct TodayPageContent: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedHour: Int?
     @State private var mode: BreakdownMode
+    @State private var section: TodaySection
 
-    init(usage: TodayUsage, fixedNow: Date? = nil, initialSelection: Int? = nil, initialMode: BreakdownMode = TodayPageContent.defaultMode) {
+    init(usage: TodayUsage, fixedNow: Date? = nil, initialSelection: Int? = nil,
+         initialMode: BreakdownMode = TodayPageContent.defaultMode, initialSection: TodaySection = .overview) {
         self.usage = usage
         self.fixedNow = fixedNow
         _selectedHour = State(initialValue: initialSelection)
         _mode = State(initialValue: initialMode)
+        _section = State(initialValue: initialSection)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             ringsPanel
-            if let history = usage.history {
-                TodayHabitTiles(usage: usage, data: history)
+            TodaySectionSwitch(selection: $section)
+            switch section {
+            case .overview: overview
+            case .details: details
             }
-            BusiestHourTodayCard(usage: usage)
-            TodayByHourCard(usage: usage, now: fixedNow ?? Date())
-            ChecksScrollsCard(data: usage.history?.checksAndScrolls)
-            if let habits = usage.habits, !habits.rows.isEmpty {
-                TimeOfDayHabitsCard(habits: habits)
-            }
+        }
+        .padding(.horizontal, Theme.pagePadding)
+        .padding(.top, 12)
+        // Room for the last row and its detail above the tab bar.
+        .padding(.bottom, 40)
+    }
+
+    /// The three tiles, then the usage breakdown.
+    @ViewBuilder private var overview: some View {
+        if let history = usage.history {
+            TodayHabitTiles(usage: usage, data: history)
+        }
+        VStack(alignment: .leading, spacing: 20) {
             Text("Usage breakdown")
                 .font(.title2.weight(.bold))
                 .accessibilityAddTraits(.isHeader)
@@ -317,10 +309,13 @@ struct TodayPageContent: View {
                 }
             }
         }
-        .padding(.horizontal, Theme.pagePadding)
-        .padding(.top, 12)
-        // Room for the last row and its detail above the tab bar.
-        .padding(.bottom, 40)
+    }
+
+    /// Hour-by-hour charts.
+    @ViewBuilder private var details: some View {
+        MinutesByHourCard(usage: usage)
+        TodayByHourCard(usage: usage, now: fixedNow ?? Date())
+        ChecksScrollsCard(data: usage.history?.checksAndScrolls)
     }
 
     // MARK: Goal rings
