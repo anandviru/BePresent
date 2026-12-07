@@ -41,10 +41,9 @@ struct TodayScreenTimeView: View {
                     ProgressView()
                         .padding(.top, 80)
                         .accessibilityHidden(true)
-                    // Today and the 28 full days before it: the busiest-hour card
-                    // (last 7 days), the 4 Monday-to-Sunday weeks the report keeps
-                    // for its history cards, and the time-of-day habits.
-                    let start = calendar.date(byAdding: .day, value: -28, to: day.start) ?? day.start
+                    // This Monday-to-Sunday week and the 3 before it: today, the
+                    // busiest-hour tile (last 7 full days) and the history cards.
+                    let start = UsagePeriod.containing(day.start, kind: .week).shifted(by: -3).start
                     DeviceActivityReport(.todayUsage, filter: DeviceActivityFilter(
                         segment: .hourly(during: DateInterval(start: start, end: day.end))))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

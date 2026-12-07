@@ -906,57 +906,10 @@ struct TopAppsWeekCard: View {
     }
 }
 
-// MARK: - Time-of-day habits (Today page)
-
-/// For the top apps of the last 28 full days: on how many days each was used
-/// in each part of the day.
-struct TimeOfDayHabits {
-    struct Row: Identifiable {
-        let key: AppIdentity
-        let name: String?
-        let days: [DayPart: Int]
-        var id: AppIdentity { key }
-    }
-
-    static let windowDays = 28
-    static let rowCount = 3
-
-    let rows: [Row]
-    /// Full days Screen Time reported in the window.
-    let dayCount: Int
-
-    /// - Parameters:
-    ///   - totals: each app's time over the window, to pick the top apps.
-    ///   - partDays: the local days each app was used, per part of the day.
-    init(totals: [AppIdentity: TimeInterval], partDays: [AppIdentity: [DayPart: Set<Date>]],
-         names: [AppIdentity: String], dayCount: Int) {
-        let top = sortedByUse(totals.map { AppTotal(key: $0.key, name: names[$0.key], duration: $0.value) })
-            .filter { $0.duration > 0 }
-            .prefix(Self.rowCount)
-        rows = top.map { app in
-            Row(key: app.key, name: app.name,
-                days: (partDays[app.key] ?? [:]).mapValues(\.count))
-        }
-        self.dayCount = dayCount
-    }
-
-    /// "WhatsApp appeared on 23 of 28 mornings." for the fullest cell, when
-    /// that app's name is known.
-    var headline: String? {
-        var best: (Row, DayPart, Int)?
-        for row in rows {
-            for part in DayPart.allCases {
-                let count = row.days[part] ?? 0
-                if count > (best?.2 ?? 0) { best = (row, part, count) }
-            }
-        }
-        guard let best, let name = best.0.name, dayCount > 0 else { return nil }
-        return "\(name) appeared on \(best.2) of \(dayCount) \(best.1.pluralName)."
-    }
-}
+// MARK: - Parts of the day
 
 extension DayPart {
-    /// Column heading in the habits grid.
+    /// Short column heading.
     var shortTitle: String {
         switch self {
         case .overnight: return "Night"
@@ -973,76 +926,5 @@ extension DayPart {
         case .afternoon: return "afternoons"
         case .evening: return "evenings"
         }
-    }
-}
-
-struct TimeOfDayHabitsCard: View {
-    let habits: TimeOfDayHabits
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Time-of-day habits")
-                .font(TodayType.cardTitle)
-                .accessibilityAddTraits(.isHeader)
-            Text("Days with use · last \(habits.dayCount) complete days")
-                .font(TodayType.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 2)
-            Grid(horizontalSpacing: 4, verticalSpacing: 4) {
-                GridRow {
-                    Color.clear.frame(width: 1, height: 1)
-                    ForEach(DayPart.allCases) { part in
-                        Text(part.shortTitle)
-                            .font(.footnote.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                ForEach(habits.rows) { row in
-                    GridRow {
-                        AppTitle(key: row.key, name: row.name)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                            .frame(width: 84, alignment: .leading)
-                        ForEach(DayPart.allCases) { part in
-                            cell(row.days[part] ?? 0)
-                                .accessibilityLabel("\(part.title), \(row.days[part] ?? 0) days")
-                        }
-                    }
-                }
-            }
-            .padding(.top, 12)
-            if let headline = habits.headline {
-                Text(headline)
-                    .font(TodayType.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 10)
-            }
-            Text("Night 12–6 AM · AM 6–12 · PM 12–6 · Eve 6–12")
-                .font(TodayType.chartLabel)
-                .foregroundStyle(.secondary)
-                .padding(.top, 6)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-    }
-
-    private func cell(_ count: Int) -> some View {
-        let share = Double(count) / Double(max(habits.dayCount, 1))
-        let (fill, dark): (Color, Bool) = {
-            switch share {
-            case 0.7...: return (Color(red: 168 / 255, green: 227 / 255, blue: 184 / 255), true)
-            case 0.5...: return (Color(red: 124 / 255, green: 197 / 255, blue: 143 / 255), true)
-            case 0.35...: return (Color(red: 63 / 255, green: 117 / 255, blue: 82 / 255), false)
-            case 0.18...: return (Color(red: 43 / 255, green: 74 / 255, blue: 53 / 255), false)
-            default: return (Color(red: 27 / 255, green: 45 / 255, blue: 33 / 255), false)
-            }
-        }()
-        return Text("\(count)")
-            .font(.body.weight(.semibold).monospacedDigit())
-            .foregroundStyle(dark ? Color.black : Color.white)
-            .frame(maxWidth: .infinity)
-            .frame(height: 38)
-            .background(fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }

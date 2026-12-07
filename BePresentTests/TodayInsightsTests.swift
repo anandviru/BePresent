@@ -103,37 +103,9 @@ final class TodayInsightsTests: XCTestCase {
             hours[hour, default: 0] += entry.duration
             pickups[hour, default: 0] += entry.pickups
         }
-        var usage = TodayUsage(dayStart: date(2026, 12, 3), hours: hours, hourPickups: pickups, lastUpdated: now,
+        let usage = TodayUsage(dayStart: date(2026, 12, 3), hours: hours, hourPickups: pickups, lastUpdated: now,
                                history: history, screenTimeGoal: 3 * 3_600, pickupGoal: 40)
-        usage.habits = sampleHabits()
         return (usage, history)
-    }
-
-    /// WhatsApp most mornings, YouTube in the evening, Safari spread out.
-    private func sampleHabits() -> TimeOfDayHabits {
-        let days = (1...28).map { calendar.date(byAdding: .day, value: -$0, to: date(2026, 12, 3))! }
-        func pick(_ count: Int) -> Set<Date> { Set(days.prefix(count)) }
-        let partDays: [AppIdentity: [DayPart: Set<Date>]] = [
-            .name("WhatsApp"): [.overnight: pick(2), .morning: pick(23), .afternoon: pick(12), .evening: pick(9)],
-            .name("YouTube"): [.overnight: pick(1), .morning: pick(4), .afternoon: pick(7), .evening: pick(18)],
-            .name("Safari"): [.overnight: pick(3), .morning: pick(14), .afternoon: pick(11), .evening: pick(8)],
-            .name("Notes"): [.morning: pick(2)],
-        ]
-        return TimeOfDayHabits(
-            totals: [.name("WhatsApp"): 40 * 3_600, .name("YouTube"): 30 * 3_600,
-                     .name("Safari"): 20 * 3_600, .name("Notes"): 3_600],
-            partDays: partDays,
-            names: [.name("WhatsApp"): "WhatsApp", .name("YouTube"): "YouTube",
-                    .name("Safari"): "Safari", .name("Notes"): "Notes"],
-            dayCount: 28)
-    }
-
-    func testTimeOfDayHabits() {
-        let habits = sampleHabits()
-        XCTAssertEqual(habits.rows.map(\.key), [.name("WhatsApp"), .name("YouTube"), .name("Safari")],
-                       "Top 3 apps by time")
-        XCTAssertEqual(habits.rows[0].days[.morning], 23)
-        XCTAssertEqual(habits.headline, "WhatsApp appeared on 23 of 28 mornings.")
     }
 
     func testSampleDay() throws {
@@ -158,10 +130,13 @@ final class TodayInsightsTests: XCTestCase {
         try render("today-revamp-dark", width: 390, size: .large, usage: usage)
         try render("today-revamp-se-dark", width: 320, size: .large, usage: usage)
         try render("today-revamp-xxxl-dark", width: 390, size: .xxxLarge, usage: usage)
+        try render("today-details-dark", width: 390, size: .large, usage: usage, section: .details)
+        try render("today-details-se-dark", width: 320, size: .large, usage: usage, section: .details)
     }
 
-    private func render(_ name: String, width: CGFloat, size: DynamicTypeSize, usage: TodayUsage) throws {
-        let view = TodayPageContent(usage: usage, fixedNow: now)
+    private func render(_ name: String, width: CGFloat, size: DynamicTypeSize, usage: TodayUsage,
+                        section: TodaySection = .overview) throws {
+        let view = TodayPageContent(usage: usage, fixedNow: now, initialSection: section)
             .bePresentAppearance()
             .frame(width: width)
             .background(Theme.page)
