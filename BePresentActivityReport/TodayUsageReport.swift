@@ -15,11 +15,12 @@ struct TodayUsageReport: DeviceActivityReportScene {
         // the busiest-hour card. The host asks for those days too.
         var weekPickups: [Int: Int] = [:]
         var weekDays = Set<Date>()
-        // Every hour of the 4 Monday-to-Sunday weeks, for the calendar.
+        // Every hour of the last 7 days and today, for the tiles and cards.
         var entries: [HourEntry] = []
         let weekStart = calendar.date(byAdding: .day, value: -BusiestHour.dayCount, to: dayStart) ?? dayStart
-        // History cards use the 4 Monday-to-Sunday weeks.
-        let calendarStart = UsagePeriod.containing(dayStart, kind: .week).shifted(by: -3).start
+        // The tiles and cards only look back a week (yesterday for a day
+        // that started before 4 AM), so fewer segments keep the page quick.
+        let calendarStart = weekStart
         var lastUpdated: Date?
 
         for await device in data {
