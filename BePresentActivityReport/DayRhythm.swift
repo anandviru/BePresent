@@ -23,7 +23,13 @@ struct DayRhythm: Equatable {
     /// Latest moment we know the phone was in use. Screen Time only says
     /// when an hour's first pickup was, so this can be a little early.
     let lastUse: Date
-    /// Hours with any use, oldest first.
+    /// Screen Time logs a few seconds of background activity in hours
+    /// nobody touched the phone. An hour counts as used only with a pickup
+    /// or at least this much screen time (a session running on from the
+    /// hour before has no pickup of its own).
+    static let minimumActiveDuration: TimeInterval = 60
+
+    /// Hours with real use, oldest first.
     let activeHours: [ActiveHour]
     /// Longest stretch without the phone between the first and last use.
     /// Counted from the end of a used hour, so it never overstates the break.
@@ -40,7 +46,7 @@ struct DayRhythm: Equatable {
         guard let start = calendar.date(byAdding: .hour, value: Self.startHour, to: day),
               let end = calendar.date(byAdding: .day, value: 1, to: start) else { return nil }
         let active = entries
-            .filter { $0.start >= start && $0.start < end && $0.start <= now && ($0.duration > 0 || $0.pickups > 0) }
+            .filter { $0.start >= start && $0.start < end && $0.start <= now && Self.isUsed($0) }
             .sorted { $0.start < $1.start }
         guard let first = active.first, let last = active.last else { return nil }
         self.day = day
@@ -67,6 +73,10 @@ struct DayRhythm: Equatable {
             if gap.duration > (longest?.duration ?? 0) { longest = gap }
         }
         longestBreak = longest
+    }
+
+    static func isUsed(_ entry: HourEntry) -> Bool {
+        entry.pickups > 0 || entry.duration >= minimumActiveDuration
     }
 
     /// Position of a time along the 24-hour strip, 0...1.

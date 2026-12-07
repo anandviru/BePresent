@@ -91,6 +91,46 @@ final class DayRhythmTests: XCTestCase {
         XCTAssertLessThanOrEqual(today.lastUse, now)
     }
 
+    /// Hours with under a minute and no pickups are background noise: they
+    /// mustn't start the day or cut a break short. Mirrors a real morning:
+    /// 4, 5 and 9 AM each had <1 min and 0 pickups.
+    func testBackgroundSecondsDontCountAsUse() throws {
+        let day = date(2026, 12, 7)
+        func hour(_ h: Int, _ seconds: Double, _ pickups: Int, first: Int? = nil) -> HourEntry {
+            let start = date(2026, 12, 7, h)
+            return HourEntry(start: start, duration: seconds, pickups: pickups,
+                             firstPickup: first.map { start.addingTimeInterval(Double($0) * 60) },
+                             longestActivity: DateInterval(start: start.addingTimeInterval(53 * 60), duration: seconds))
+        }
+        let entries = [
+            hour(4, 20, 0), hour(5, 15, 0), hour(6, 29 * 60, 4, first: 5), hour(7, 26 * 60, 8, first: 0),
+            hour(8, 31 * 60, 4, first: 2), hour(9, 25, 0), hour(10, 10 * 60, 1, first: 30),
+        ]
+        let rhythm = try XCTUnwrap(DayRhythm(day: day, entries: entries, now: date(2026, 12, 7, 10, 40),
+                                             calendar: calendar))
+        XCTAssertEqual(rhythm.firstPickup, date(2026, 12, 7, 6, 5), "4 AM had no pickup")
+        XCTAssertEqual(rhythm.longestBreak, DateInterval(start: date(2026, 12, 7, 9), end: date(2026, 12, 7, 10, 30)),
+                       "End of the 8 AM hour to the 10:30 pickup, not 10 to 10:30")
+        XCTAssertEqual(rhythm.activeHours.count, 4)
+    }
+
+    func testScreenTimeNoiseReadsAsZero() {
+        let start = date(2026, 12, 7, 2)
+        let quiet = HourEntry.screenTime(start: start, duration: 25, pickups: 0,
+                                         firstPickup: start.addingTimeInterval(53 * 60),
+                                         longestActivity: DateInterval(start: start, duration: 25))
+        XCTAssertEqual(quiet.duration, 0, "A notification lighting the screen isn't use")
+        XCTAssertNil(quiet.firstPickup)
+        XCTAssertNil(quiet.longestActivity)
+        let real = HourEntry.screenTime(start: start, duration: 25, pickups: 1,
+                                        firstPickup: start.addingTimeInterval(60), longestActivity: nil)
+        XCTAssertEqual(real.duration, 25, "A quick check with a pickup still counts")
+        let running = HourEntry.screenTime(start: start, duration: 20 * 60, pickups: 0,
+                                           firstPickup: start, longestActivity: nil)
+        XCTAssertEqual(running.duration, 20 * 60, "A session running on from the hour before")
+        XCTAssertNil(running.firstPickup)
+    }
+
     func testBefore4AMIsStillYesterday() {
         let data = HistoryData(now: date(2026, 12, 3, 2), hours: entries(), lastUpdated: nil, calendar: calendar)
         XCTAssertEqual(data.currentRhythmDay, date(2026, 12, 2))

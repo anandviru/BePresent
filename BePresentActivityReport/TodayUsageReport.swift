@@ -32,13 +32,14 @@ struct TodayUsageReport: DeviceActivityReportScene {
                 let hour = calendar.component(.hour, from: start)
                 // Same pickup calculation as the rings and History.
                 let count = await pickups(in: segment)
+                let entry = HourEntry.screenTime(start: start, duration: segment.totalActivityDuration, pickups: count,
+                                                 firstPickup: segment.firstPickup,
+                                                 longestActivity: segment.longestActivity)
                 if start >= calendarStart {
-                    entries.append(HourEntry(start: start, duration: segment.totalActivityDuration, pickups: count,
-                                             firstPickup: segment.firstPickup,
-                                             longestActivity: segment.longestActivity))
+                    entries.append(entry)
                 }
                 if start >= dayStart {
-                    hours[hour, default: 0] += segment.totalActivityDuration
+                    hours[hour, default: 0] += entry.duration
                     hourPickups[hour, default: 0] += count
                 } else if start >= weekStart {
                     weekPickups[hour, default: 0] += count
