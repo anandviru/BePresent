@@ -15,12 +15,12 @@ struct HistoryReport: DeviceActivityReportScene {
         for await device in data {
             lastUpdated = max(lastUpdated ?? device.lastUpdatedDate, device.lastUpdatedDate)
             for await segment in device.activitySegments {
-                hours.append(HourEntry(start: segment.dateInterval.start,
-                                       duration: segment.totalActivityDuration,
-                                       // Same pickup count as Today.
-                                       pickups: await pickups(in: segment),
-                                       firstPickup: segment.firstPickup,
-                                       longestActivity: segment.longestActivity))
+                hours.append(HourEntry.screenTime(start: segment.dateInterval.start,
+                                                  duration: segment.totalActivityDuration,
+                                                  // Same pickup count as Today.
+                                                  pickups: await pickups(in: segment),
+                                                  firstPickup: segment.firstPickup,
+                                                  longestActivity: segment.longestActivity))
             }
         }
         let goals = DailyGoals.store
@@ -42,6 +42,20 @@ struct HourEntry {
     var firstPickup: Date? = nil
     /// The longest continuous session in this hour, if any.
     var longestActivity: DateInterval? = nil
+}
+
+extension HourEntry {
+    /// An hour as Screen Time reports it, minus background noise: with no
+    /// pickup, under a minute of "use" is the screen lighting up for a
+    /// notification or similar, so it counts as 0, and a first pickup in an
+    /// hour with no pickups is ignored.
+    static func screenTime(start: Date, duration: TimeInterval, pickups: Int,
+                           firstPickup: Date?, longestActivity: DateInterval?) -> HourEntry {
+        let noise = pickups == 0 && duration < DayRhythm.minimumActiveDuration
+        return HourEntry(start: start, duration: noise ? 0 : duration, pickups: pickups,
+                         firstPickup: pickups > 0 ? firstPickup : nil,
+                         longestActivity: noise ? nil : longestActivity)
+    }
 }
 
 struct HistoryData {

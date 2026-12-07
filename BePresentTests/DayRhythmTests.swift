@@ -114,6 +114,23 @@ final class DayRhythmTests: XCTestCase {
         XCTAssertEqual(rhythm.activeHours.count, 4)
     }
 
+    func testScreenTimeNoiseReadsAsZero() {
+        let start = date(2026, 12, 7, 2)
+        let quiet = HourEntry.screenTime(start: start, duration: 25, pickups: 0,
+                                         firstPickup: start.addingTimeInterval(53 * 60),
+                                         longestActivity: DateInterval(start: start, duration: 25))
+        XCTAssertEqual(quiet.duration, 0, "A notification lighting the screen isn't use")
+        XCTAssertNil(quiet.firstPickup)
+        XCTAssertNil(quiet.longestActivity)
+        let real = HourEntry.screenTime(start: start, duration: 25, pickups: 1,
+                                        firstPickup: start.addingTimeInterval(60), longestActivity: nil)
+        XCTAssertEqual(real.duration, 25, "A quick check with a pickup still counts")
+        let running = HourEntry.screenTime(start: start, duration: 20 * 60, pickups: 0,
+                                           firstPickup: start, longestActivity: nil)
+        XCTAssertEqual(running.duration, 20 * 60, "A session running on from the hour before")
+        XCTAssertNil(running.firstPickup)
+    }
+
     func testBefore4AMIsStillYesterday() {
         let data = HistoryData(now: date(2026, 12, 3, 2), hours: entries(), lastUpdated: nil, calendar: calendar)
         XCTAssertEqual(data.currentRhythmDay, date(2026, 12, 2))
