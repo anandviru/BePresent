@@ -69,7 +69,7 @@ struct TodayUsageReport: DeviceActivityReportScene {
                                  bedtimeMinutes: Bedtime.minutes),
             screenTimeGoal: screenGoal > 0 ? TimeInterval(screenGoal * 60) : nil,
             pickupGoal: pickupGoal > 0 ? pickupGoal : nil,
-            shortVideos: ShortVideoEstimate(appTime: shortVideoTime)
+            shortVideos: ShortVideoTime(appTime: shortVideoTime)
         )
     }
 }
@@ -113,8 +113,8 @@ struct TodayUsage {
     /// Daily goals from Settings; nil when unset.
     var screenTimeGoal: TimeInterval?
     var pickupGoal: Int?
-    /// Today's time in short-video apps, for the estimated videos card.
-    var shortVideos = ShortVideoEstimate(appTime: [:])
+    /// Today's time in short-video apps, for the Short videos card.
+    var shortVideos = ShortVideoTime(appTime: [:])
 
     var hasData: Bool { !hours.isEmpty }
     /// Pickups by hour over the last 7 full days, for the Usual pickup
@@ -317,9 +317,6 @@ struct TodayPageContent: View {
         if let history = usage.history {
             TodayHabitTiles(usage: usage, data: history)
         }
-        if usage.hasData {
-            ShortVideosCard(estimate: usage.shortVideos)
-        }
         VStack(alignment: .leading, spacing: 20) {
             Text("Usage breakdown")
                 .font(.title2.weight(.bold))
@@ -341,6 +338,9 @@ struct TodayPageContent: View {
         MinutesByHourCard(usage: usage)
         TodayByHourCard(usage: usage, now: fixedNow ?? Date())
         ChecksScrollsCard(data: usage.history?.checksAndScrolls)
+        if usage.hasData {
+            ShortVideosCard(time: usage.shortVideos)
+        }
     }
 
     // MARK: Goal rings
