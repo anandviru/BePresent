@@ -3,11 +3,8 @@ import SwiftUI
 // MARK: - Model
 
 /// Apps where most viewing is short, swipeable videos. iOS reports only time
-/// per app, never what was watched, so the card estimates a count from it.
+/// per app, never what was watched, so the card shows time in these apps.
 enum ShortVideoApps {
-    /// Average time spent on one short video, including the quick skips.
-    static let secondsPerVideo: TimeInterval = 25
-
     /// Bundle identifier to the name shown on the card.
     static let byBundleIdentifier: [String: String] = [
         "com.zhiliaoapp.musically": "TikTok",
@@ -29,8 +26,8 @@ enum ShortVideoApps {
     }
 }
 
-/// Today's time in short-video apps and the estimated videos it adds up to.
-struct ShortVideoEstimate: Equatable {
+/// Today's time in short-video apps.
+struct ShortVideoTime: Equatable {
     struct App: Equatable {
         let name: String
         let duration: TimeInterval
@@ -47,17 +44,6 @@ struct ShortVideoEstimate: Equatable {
 
     var duration: TimeInterval { apps.reduce(0) { $0 + $1.duration } }
 
-    /// Rough count: exact under 20, then to the nearest 5, from 100 the
-    /// nearest 10, so it never looks more precise than it is.
-    var videos: Int {
-        let raw = Int((duration / ShortVideoApps.secondsPerVideo).rounded())
-        switch raw {
-        case ..<20: return raw
-        case ..<100: return Int((Double(raw) / 5).rounded()) * 5
-        default: return Int((Double(raw) / 10).rounded()) * 10
-        }
-    }
-
     /// Up to three apps, then the rest together, for the split bar.
     var barParts: [App] {
         guard apps.count > 4 else { return apps }
@@ -68,9 +54,9 @@ struct ShortVideoEstimate: Equatable {
 
 // MARK: - Card
 
-/// "About 170 short videos today", with a bar of which apps they came from.
+/// "1h 11m" in short-video apps today, with a bar of which apps it came from.
 struct ShortVideosCard: View {
-    let estimate: ShortVideoEstimate
+    let time: ShortVideoTime
 
     private static let colors: [Color] = [Theme.accent, Theme.calm, Theme.accent.opacity(0.55), Theme.track]
 
@@ -80,21 +66,15 @@ struct ShortVideosCard: View {
                 Label("Short videos", systemImage: "play.rectangle.on.rectangle.fill")
                     .font(TodayType.cardTitle)
                     .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                Text("Estimate")
-                    .font(TodayType.chartLabel.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Theme.neutralTile, in: Capsule())
+                Spacer(minLength: 0)
             }
-            if estimate.duration >= 1 {
+            if time.duration >= 1 {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("About \(estimate.videos.formatted())")
+                    Text(compactDuration(time.duration))
                         .font(.system(.largeTitle, weight: .bold).monospacedDigit())
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                    Text("watched today")
+                    Text("today")
                         .font(.body)
                         .foregroundStyle(.secondary)
                 }
@@ -105,7 +85,7 @@ struct ShortVideosCard: View {
                     .font(TodayType.value)
                     .foregroundStyle(.secondary)
             }
-            Text("Based on your time in TikTok, Reels, Shorts and similar apps, at about \(Int(ShortVideoApps.secondsPerVideo)) seconds a video.")
+            Text("All your time in TikTok, Instagram, YouTube and similar apps.")
                 .font(TodayType.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -113,12 +93,16 @@ struct ShortVideosCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Short videos")
+        .accessibilityValue(time.duration >= 1
+            ? "\(usageDuration(time.duration)) today in \(time.apps.map(\.name).formatted())"
+            : "None yet today")
     }
 
     private var splitBar: some View {
-        let parts = estimate.barParts
-        let total = max(estimate.duration, 1)
+        let parts = time.barParts
+        let total = max(time.duration, 1)
         return GeometryReader { proxy in
             let gaps = CGFloat(max(parts.count - 1, 0)) * 2
             HStack(spacing: 2) {
@@ -135,7 +119,7 @@ struct ShortVideosCard: View {
     }
 
     private var legend: some View {
-        let parts = estimate.barParts
+        let parts = time.barParts
         let layout = FlowingLegend()
         return layout {
             ForEach(parts.indices, id: \.self) { index in

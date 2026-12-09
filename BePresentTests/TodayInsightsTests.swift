@@ -126,7 +126,8 @@ final class TodayInsightsTests: XCTestCase {
     }
 
     func testSnapshots() throws {
-        let (usage, _) = sample()
+        var (usage, _) = sample()
+        usage.shortVideos = ShortVideoTime(appTime: ["TikTok": 38 * 60, "Instagram": 21 * 60, "YouTube": 12 * 60])
         try render("today-revamp-dark", width: 390, size: .large, usage: usage)
         try render("today-revamp-se-dark", width: 320, size: .large, usage: usage)
         try render("today-revamp-xxxl-dark", width: 390, size: .xxxLarge, usage: usage)
