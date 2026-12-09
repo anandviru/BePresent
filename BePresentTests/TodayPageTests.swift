@@ -216,7 +216,8 @@ final class TodayPageTests: XCTestCase {
 
     func testSnapshots() throws {
         let now = time(14, 35)
-        let base = sampleUsage(now: now)
+        var base = sampleUsage(now: now)
+        base.shortVideos = ShortVideoEstimate(appTime: ["TikTok": 38 * 60, "Instagram": 21 * 60, "YouTube": 12 * 60])
         XCTAssertEqual(compactDuration(base.total), "2h 10m")
         try snapshot("compact-dark", usage: base, now: now, width: 375, size: .large, scheme: .dark)
         // The phone in Light appearance: still black and green.
@@ -246,6 +247,24 @@ final class TodayPageTests: XCTestCase {
         try snapshot("no-goals-dark", usage: sampleUsage(now: now, screenGoal: nil, pickupGoal: nil),
                      now: now, width: 375, size: .large, scheme: .dark)
         try snapshot("pro-max-dark", usage: base, now: now, width: 430, size: .large, scheme: .dark)
+    }
+
+    // MARK: Short videos
+
+    func testShortVideoEstimate() {
+        XCTAssertEqual(ShortVideoApps.name(bundleIdentifier: "com.zhiliaoapp.musically", displayName: nil), "TikTok")
+        XCTAssertEqual(ShortVideoApps.name(bundleIdentifier: nil, displayName: "Instagram"), "Instagram")
+        XCTAssertNil(ShortVideoApps.name(bundleIdentifier: "com.apple.mobilesafari", displayName: "Safari"))
+        // 71 min at 25 s a video is 170.4, shown to the nearest 10.
+        let estimate = ShortVideoEstimate(appTime: ["TikTok": 38 * 60, "Instagram": 21 * 60, "YouTube": 12 * 60])
+        XCTAssertEqual(estimate.videos, 170)
+        XCTAssertEqual(estimate.apps.map(\.name), ["TikTok", "Instagram", "YouTube"])
+        XCTAssertEqual(ShortVideoEstimate(appTime: ["TikTok": 5 * 60]).videos, 12)
+        XCTAssertEqual(ShortVideoEstimate(appTime: ["TikTok": 23 * 60]).videos, 55)
+        XCTAssertEqual(ShortVideoEstimate(appTime: [:]).videos, 0)
+        let many = ShortVideoEstimate(appTime: ["A": 50, "B": 40, "C": 30, "D": 20, "E": 10])
+        XCTAssertEqual(many.barParts.map(\.name), ["A", "B", "C", "Other"])
+        XCTAssertEqual(many.barParts.last?.duration, 30)
     }
 
     private func snapshot(_ name: String, usage: TodayUsage, now: Date, width: CGFloat,

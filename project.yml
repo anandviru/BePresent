@@ -91,6 +91,7 @@ targets:
       - BePresentActivityReport/Habits.swift
       - BePresentActivityReport/Monk.xcassets
       - BePresentActivityReport/AppsOverview.swift
+      - BePresentActivityReport/ShortVideos.swift
       - Shared/PickupReportContext.swift
       - Shared/Theme.swift
       - Shared/UsagePeriod.swift
