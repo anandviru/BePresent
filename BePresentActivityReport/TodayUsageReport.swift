@@ -11,6 +11,8 @@ struct TodayUsageReport: DeviceActivityReportScene {
         let dayStart = calendar.startOfDay(for: now)
         var hours: [Int: TimeInterval] = [:]
         var hourPickups: [Int: Int] = [:]
+        // Today's time in short-video apps, by app name.
+        var shortVideoTime: [String: TimeInterval] = [:]
         // Pickups per hour of the day over the 7 full days before today, for
         // the busiest-hour card. The host asks for those days too.
         var weekPickups: [Int: Int] = [:]
@@ -32,14 +34,17 @@ struct TodayUsageReport: DeviceActivityReportScene {
                 // exactly one hour (and one part of the day).
                 let hour = calendar.component(.hour, from: start)
                 // Same pickup calculation as the rings and History.
-                let count = await pickups(in: segment)
+                let isToday = start >= dayStart
+                let counts = await segmentCounts(in: segment, shortVideos: isToday)
+                let count = counts.pickups
                 let entry = HourEntry.screenTime(start: start, duration: segment.totalActivityDuration, pickups: count,
                                                  firstPickup: segment.firstPickup,
                                                  longestActivity: segment.longestActivity)
                 if start >= calendarStart {
                     entries.append(entry)
                 }
-                if start >= dayStart {
+                if isToday {
+                    shortVideoTime.merge(counts.shortVideoTime, uniquingKeysWith: +)
                     hours[hour, default: 0] += entry.duration
                     hourPickups[hour, default: 0] += count
                 } else if start >= weekStart {
@@ -63,7 +68,8 @@ struct TodayUsageReport: DeviceActivityReportScene {
                                  pickupGoal: pickupGoal > 0 ? pickupGoal : nil,
                                  bedtimeMinutes: Bedtime.minutes),
             screenTimeGoal: screenGoal > 0 ? TimeInterval(screenGoal * 60) : nil,
-            pickupGoal: pickupGoal > 0 ? pickupGoal : nil
+            pickupGoal: pickupGoal > 0 ? pickupGoal : nil,
+            shortVideos: ShortVideoEstimate(appTime: shortVideoTime)
         )
     }
 }
@@ -71,13 +77,25 @@ struct TodayUsageReport: DeviceActivityReportScene {
 /// Pickups in one Screen Time segment. Today and History both
 /// count with this so their numbers agree.
 func pickups(in segment: DeviceActivityData.ActivitySegment) async -> Int {
+    await segmentCounts(in: segment, shortVideos: false).pickups
+}
+
+/// Pickups in one segment and, when asked, its time per short-video app,
+/// in a single pass over the segment's apps.
+func segmentCounts(in segment: DeviceActivityData.ActivitySegment,
+                   shortVideos: Bool) async -> (pickups: Int, shortVideoTime: [String: TimeInterval]) {
     var count = segment.totalPickupsWithoutApplicationActivity
+    var videoTime: [String: TimeInterval] = [:]
     for await category in segment.categories {
-        for await application in category.applications {
-            count += application.numberOfPickups
+        for await activity in category.applications {
+            count += activity.numberOfPickups
+            if shortVideos, let name = ShortVideoApps.name(bundleIdentifier: activity.application.bundleIdentifier,
+                                                           displayName: activity.application.localizedDisplayName) {
+                videoTime[name, default: 0] += activity.totalActivityDuration
+            }
         }
     }
-    return count
+    return (count, videoTime)
 }
 
 struct TodayUsage {
@@ -95,6 +113,8 @@ struct TodayUsage {
     /// Daily goals from Settings; nil when unset.
     var screenTimeGoal: TimeInterval?
     var pickupGoal: Int?
+    /// Today's time in short-video apps, for the estimated videos card.
+    var shortVideos = ShortVideoEstimate(appTime: [:])
 
     var hasData: Bool { !hours.isEmpty }
     /// Pickups by hour over the last 7 full days, for the Usual pickup
@@ -296,6 +316,9 @@ struct TodayPageContent: View {
     @ViewBuilder private var overview: some View {
         if let history = usage.history {
             TodayHabitTiles(usage: usage, data: history)
+        }
+        if usage.hasData {
+            ShortVideosCard(estimate: usage.shortVideos)
         }
         VStack(alignment: .leading, spacing: 20) {
             Text("Usage breakdown")
