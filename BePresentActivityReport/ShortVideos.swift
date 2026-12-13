@@ -18,6 +18,30 @@ enum ShortVideoApps {
     /// Used when Screen Time leaves out the bundle identifier.
     private static let names = Set(byBundleIdentifier.values.map { $0.lowercased() })
 
+    /// Short-video websites, by the end of the domain Screen Time reports.
+    static let byWebDomain: [(suffix: String, name: String)] = [
+        ("tiktok.com", "TikTok"),
+        ("douyin.com", "Douyin"),
+        ("instagram.com", "Instagram"),
+        ("youtube.com", "YouTube"),
+        ("youtu.be", "YouTube"),
+        ("snapchat.com", "Snapchat"),
+        ("facebook.com", "Facebook"),
+        ("fb.watch", "Facebook"),
+    ]
+
+    /// The card's name for a website watched in a browser ("YouTube web"),
+    /// or nil when it isn't a short-video site. Screen Time gives only the
+    /// domain, so all of youtube.com counts, not just its Shorts.
+    static func name(webDomain: String?) -> String? {
+        guard let domain = webDomain?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")),
+              !domain.isEmpty else { return nil }
+        for site in byWebDomain where domain == site.suffix || domain.hasSuffix("." + site.suffix) {
+            return "\(site.name) web"
+        }
+        return nil
+    }
+
     /// The card's name for an app, or nil when it isn't a short-video app.
     static func name(bundleIdentifier: String?, displayName: String?) -> String? {
         if let bundleIdentifier, let name = byBundleIdentifier[bundleIdentifier] { return name }
@@ -85,7 +109,7 @@ struct ShortVideosCard: View {
                     .font(TodayType.value)
                     .foregroundStyle(.secondary)
             }
-            Text("All your time in TikTok, Instagram, YouTube and similar apps.")
+            Text("All your time in TikTok, Instagram, YouTube and similar apps, and on their websites in Safari.")
                 .font(TodayType.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

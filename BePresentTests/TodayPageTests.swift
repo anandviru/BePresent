@@ -247,6 +247,93 @@ final class TodayPageTests: XCTestCase {
         try snapshot("no-goals-dark", usage: sampleUsage(now: now, screenGoal: nil, pickupGoal: nil),
                      now: now, width: 375, size: .large, scheme: .dark)
         try snapshot("pro-max-dark", usage: base, now: now, width: 430, size: .large, scheme: .dark)
+        var details = fullUsage(now: now)
+        details.shortVideos = ShortVideoTime(appTime: ["TikTok": 38 * 60, "YouTube web": 17 * 60, "Instagram": 21 * 60])
+        try snapshot("details-dark", usage: details, now: now, width: 393, size: .large, scheme: .dark,
+                     section: .details)
+        for screen in Self.screens {
+            for mode in [BreakdownMode.timeOfDay, .hourly] {
+                try snapshot("overview-\(screen.name)-\(mode == .hourly ? "hourly" : "timeofday")",
+                             usage: fullUsage(now: now), now: now, width: screen.width, size: .large,
+                             scheme: .dark, mode: mode, availableHeight: screen.height)
+            }
+        }
+    }
+
+    /// Visible height of the Today page (screen less status bar and tab bar).
+    private static let screens: [(name: String, width: CGFloat, height: CGFloat)] = [
+        ("se", 375, 598),
+        ("mini", 375, 679),
+        ("iphone16", 393, 710),
+        ("promax", 430, 790),
+    ]
+
+    /// The sample day with a week of history behind it, so the tiles show.
+    private func fullUsage(now: Date) -> TodayUsage {
+        var usage = sampleUsage(now: now)
+        let today = usage.hours.map { hour, duration in
+            HourEntry(start: calendar.date(byAdding: .hour, value: hour, to: dayStart)!, duration: duration,
+                      pickups: usage.hourPickups[hour] ?? 0)
+        }
+        let past = (1...7).flatMap { daysBack -> [HourEntry] in
+            let day = calendar.date(byAdding: .day, value: -daysBack, to: dayStart)!
+            return [8, 12, 21].map { hour in
+                HourEntry(start: calendar.date(byAdding: .hour, value: hour, to: day)!, duration: 30 * 60, pickups: 5)
+            }
+        }
+        usage.history = HistoryData(now: now, hours: today + past, lastUpdated: now, screenTimeGoal: 3 * 3600)
+        usage.topApps = TopApps([
+            AppTotal(key: .name("Instagram"), name: "Instagram", duration: 41 * 60),
+            AppTotal(key: .name("Safari"), name: "Safari", duration: 27 * 60),
+            AppTotal(key: .name("Messages"), name: "Messages", duration: 18 * 60),
+            AppTotal(key: .name("Mail"), name: "Mail", duration: 9 * 60),
+        ])
+        return usage
+    }
+
+    /// Overview fits each iPhone's visible height without scrolling.
+    func testOverviewFitsOneScreen() throws {
+        let now = time(14, 35)
+        for screen in Self.screens {
+            for mode in [BreakdownMode.timeOfDay, .hourly] {
+                let view = TodayPageContent(usage: fullUsage(now: now), fixedNow: now, availableHeight: screen.height,
+                                            initialMode: mode)
+                    .bePresentAppearance()
+                    .frame(width: screen.width)
+                    .environment(\.dynamicTypeSize, .large)
+                let height = UIHostingController(rootView: view)
+                    .sizeThatFits(in: CGSize(width: screen.width, height: .infinity)).height
+                print("OVERVIEW-HEIGHT \(screen.name) \(mode): \(Int(height)) of \(Int(screen.height))")
+                XCTAssertLessThanOrEqual(height, screen.height, "\(screen.name) \(mode) scrolls")
+            }
+        }
+    }
+
+    // MARK: Details
+
+    func testPickupsByHourAndTopApps() {
+        let usage = sampleUsage(now: time(14, 35))
+        XCTAssertEqual(mostPickupsHourToday(usage), 8, "8 AM has 3 + 4 extra pickups")
+        XCTAssertNil(mostPickupsHourToday(TodayUsage(dayStart: dayStart, hours: [:], hourPickups: [:], lastUpdated: nil)))
+        let top = TopApps([
+            AppTotal(key: .name("A"), name: "A", duration: 10 * 60),
+            AppTotal(key: .name("B"), name: "B", duration: 40 * 60),
+            AppTotal(key: .name("C"), name: "C", duration: 30),
+            AppTotal(key: .name("D"), name: "D", duration: 20 * 60),
+            AppTotal(key: .name("E"), name: "E", duration: 5 * 60),
+        ])
+        XCTAssertEqual(top.apps.map(\.name), ["B", "D", "A"])
+        XCTAssertEqual(usageMinutesShort(132 * 60), "132 min")
+    }
+
+    func testShortVideoWebsites() {
+        XCTAssertEqual(ShortVideoApps.name(webDomain: "m.youtube.com"), "YouTube web")
+        XCTAssertEqual(ShortVideoApps.name(webDomain: "www.TikTok.com"), "TikTok web")
+        XCTAssertEqual(ShortVideoApps.name(webDomain: "instagram.com"), "Instagram web")
+        XCTAssertEqual(ShortVideoApps.name(webDomain: "youtu.be"), "YouTube web")
+        XCTAssertNil(ShortVideoApps.name(webDomain: "notyoutube.com"))
+        XCTAssertNil(ShortVideoApps.name(webDomain: "apple.com"))
+        XCTAssertNil(ShortVideoApps.name(webDomain: nil))
     }
 
     // MARK: Short videos
@@ -266,8 +353,10 @@ final class TodayPageTests: XCTestCase {
 
     private func snapshot(_ name: String, usage: TodayUsage, now: Date, width: CGFloat,
                           size: DynamicTypeSize, scheme: ColorScheme, selection: Int? = nil,
-                          mode: BreakdownMode = TodayPageContent.defaultMode) throws {
-        let view = TodayPageContent(usage: usage, fixedNow: now, initialSelection: selection, initialMode: mode)
+                          mode: BreakdownMode = TodayPageContent.defaultMode, section: TodaySection = .overview,
+                          availableHeight: CGFloat? = nil) throws {
+        let view = TodayPageContent(usage: usage, fixedNow: now, availableHeight: availableHeight,
+                                    initialSelection: selection, initialMode: mode, initialSection: section)
             .bePresentAppearance()
             .frame(width: width)
             .background(Theme.page)

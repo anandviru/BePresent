@@ -13,6 +13,9 @@ struct TodayUsageReport: DeviceActivityReportScene {
         var hourPickups: [Int: Int] = [:]
         // Today's time in short-video apps, by app name.
         var shortVideoTime: [String: TimeInterval] = [:]
+        // Today's time per app, for the Top apps card.
+        var appTime: [AppIdentity: TimeInterval] = [:]
+        var appNames: [AppIdentity: String] = [:]
         // Pickups per hour of the day over the 7 full days before today, for
         // the busiest-hour card. The host asks for those days too.
         var weekPickups: [Int: Int] = [:]
@@ -45,6 +48,8 @@ struct TodayUsageReport: DeviceActivityReportScene {
                 }
                 if isToday {
                     shortVideoTime.merge(counts.shortVideoTime, uniquingKeysWith: +)
+                    appTime.merge(counts.appTime, uniquingKeysWith: +)
+                    appNames.merge(counts.appNames) { old, _ in old }
                     hours[hour, default: 0] += entry.duration
                     hourPickups[hour, default: 0] += count
                 } else if start >= weekStart {
@@ -69,7 +74,8 @@ struct TodayUsageReport: DeviceActivityReportScene {
                                  bedtimeMinutes: Bedtime.minutes),
             screenTimeGoal: screenGoal > 0 ? TimeInterval(screenGoal * 60) : nil,
             pickupGoal: pickupGoal > 0 ? pickupGoal : nil,
-            shortVideos: ShortVideoTime(appTime: shortVideoTime)
+            shortVideos: ShortVideoTime(appTime: shortVideoTime),
+            topApps: TopApps(appTime.map { AppTotal(key: $0.key, name: appNames[$0.key], duration: $0.value) })
         )
     }
 }
@@ -80,22 +86,46 @@ func pickups(in segment: DeviceActivityData.ActivitySegment) async -> Int {
     await segmentCounts(in: segment, shortVideos: false).pickups
 }
 
-/// Pickups in one segment and, when asked, its time per short-video app,
-/// in a single pass over the segment's apps.
+/// What one segment adds up to: its pickups and, when asked, today's time
+/// per short-video app (apps and their websites) and per app.
+struct SegmentCounts {
+    var pickups = 0
+    var shortVideoTime: [String: TimeInterval] = [:]
+    var appTime: [AppIdentity: TimeInterval] = [:]
+    var appNames: [AppIdentity: String] = [:]
+}
+
+/// Pickups in one segment and, when asked, its time per short-video app and
+/// per app, in a single pass over the segment's apps and websites.
 func segmentCounts(in segment: DeviceActivityData.ActivitySegment,
-                   shortVideos: Bool) async -> (pickups: Int, shortVideoTime: [String: TimeInterval]) {
-    var count = segment.totalPickupsWithoutApplicationActivity
-    var videoTime: [String: TimeInterval] = [:]
+                   shortVideos: Bool) async -> SegmentCounts {
+    var counts = SegmentCounts(pickups: segment.totalPickupsWithoutApplicationActivity)
     for await category in segment.categories {
         for await activity in category.applications {
-            count += activity.numberOfPickups
-            if shortVideos, let name = ShortVideoApps.name(bundleIdentifier: activity.application.bundleIdentifier,
-                                                           displayName: activity.application.localizedDisplayName) {
-                videoTime[name, default: 0] += activity.totalActivityDuration
+            counts.pickups += activity.numberOfPickups
+            guard shortVideos else { continue }
+            let application = activity.application
+            if let name = ShortVideoApps.name(bundleIdentifier: application.bundleIdentifier,
+                                              displayName: application.localizedDisplayName) {
+                counts.shortVideoTime[name, default: 0] += activity.totalActivityDuration
+            }
+            if let id = AppIdentity(application: application), activity.totalActivityDuration > 0 {
+                counts.appTime[id, default: 0] += activity.totalActivityDuration
+                if counts.appNames[id] == nil, let name = application.localizedDisplayName {
+                    counts.appNames[id] = name
+                }
+            }
+        }
+        guard shortVideos else { continue }
+        // Websites: Screen Time reports the site (youtube.com), never the
+        // page, so a site's whole time counts, like the apps above.
+        for await site in category.webDomains {
+            if let name = ShortVideoApps.name(webDomain: site.webDomain.domain) {
+                counts.shortVideoTime[name, default: 0] += site.totalActivityDuration
             }
         }
     }
-    return (count, videoTime)
+    return counts
 }
 
 struct TodayUsage {
@@ -115,6 +145,8 @@ struct TodayUsage {
     var pickupGoal: Int?
     /// Today's time in short-video apps, for the Short videos card.
     var shortVideos = ShortVideoTime(appTime: [:])
+    /// Today's three most-used apps.
+    var topApps = TopApps([])
 
     var hasData: Bool { !hours.isEmpty }
     /// Pickups by hour over the last 7 full days, for the Usual pickup
@@ -261,15 +293,18 @@ enum BreakdownMode: Hashable {
 
 // MARK: - Page
 
-/// The whole Today page as one vertical scroll view.
+/// The whole Today page as one vertical scroll view. Overview is sized to
+/// fit the visible height, so it only scrolls with very large text.
 struct TodayPageView: View {
     let usage: TodayUsage
 
     var body: some View {
-        ScrollView(.vertical) {
-            TodayPageContent(usage: usage)
+        GeometryReader { proxy in
+            ScrollView(.vertical) {
+                TodayPageContent(usage: usage, availableHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollIndicators(.visible)
         .background(Theme.page.ignoresSafeArea())
         .bePresentAppearance()
     }
@@ -279,26 +314,36 @@ struct TodayPageContent: View {
     /// Time of day comes first, then Hourly.
     static let defaultMode = BreakdownMode.timeOfDay
 
+    /// Below this visible height (iPhone SE, mini) Overview drops the tile
+    /// icons and the time ranges so it still fits without scrolling.
+    static let compactHeight: CGFloat = 680
+
     let usage: TodayUsage
     /// Pins the clock for snapshots and tests; nil follows the device clock.
     var fixedNow: Date?
+    /// The page's visible height; nil sizes Overview for a regular iPhone.
+    var availableHeight: CGFloat?
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedHour: Int?
     @State private var mode: BreakdownMode
     @State private var section: TodaySection
 
-    init(usage: TodayUsage, fixedNow: Date? = nil, initialSelection: Int? = nil,
+    init(usage: TodayUsage, fixedNow: Date? = nil, availableHeight: CGFloat? = nil, initialSelection: Int? = nil,
          initialMode: BreakdownMode = TodayPageContent.defaultMode, initialSection: TodaySection = .overview) {
         self.usage = usage
         self.fixedNow = fixedNow
+        self.availableHeight = availableHeight
         _selectedHour = State(initialValue: initialSelection)
         _mode = State(initialValue: initialMode)
         _section = State(initialValue: initialSection)
     }
 
+    /// Overview's smaller sizes for short screens.
+    private var isCompact: Bool { (availableHeight ?? .infinity) < Self.compactHeight }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: isCompact ? 10 : 14) {
             ringsPanel
             TodaySectionSwitch(selection: $section)
             switch section {
@@ -307,22 +352,28 @@ struct TodayPageContent: View {
             }
         }
         .padding(.horizontal, Theme.pagePadding)
-        .padding(.top, 12)
-        // Room for the last row and its detail above the tab bar.
-        .padding(.bottom, 40)
+        .padding(.top, 8)
+        // Details scrolls: room for its last card above the tab bar.
+        .padding(.bottom, section == .details ? 32 : 8)
     }
 
-    /// The three tiles, then the usage breakdown.
+    /// The three tiles, then the usage breakdown, sized to fit one screen.
     @ViewBuilder private var overview: some View {
         if let history = usage.history {
-            TodayHabitTiles(usage: usage, data: history)
+            TodayHabitTiles(usage: usage, data: history, compact: isCompact)
         }
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Usage breakdown")
-                .font(.title2.weight(.bold))
-                .accessibilityAddTraits(.isHeader)
-                .padding(.top, 4)
-            BreakdownPicker(mode: $mode)
+        VStack(alignment: .leading, spacing: isCompact ? 10 : 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    breakdownTitle
+                    Spacer(minLength: 0)
+                    BreakdownPicker(mode: $mode).frame(width: 200)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    breakdownTitle
+                    BreakdownPicker(mode: $mode)
+                }
+            }
             TimelineView(.everyMinute) { timeline in
                 let clock = HourClock(now: fixedNow ?? timeline.date, usage: usage)
                 switch mode {
@@ -333,12 +384,21 @@ struct TodayPageContent: View {
         }
     }
 
-    /// Hour-by-hour charts.
+    private var breakdownTitle: some View {
+        Text("Usage breakdown")
+            .font(.headline)
+            .lineLimit(1)
+            .fixedSize()
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// Hour-by-hour charts, then today's top apps and short videos.
     @ViewBuilder private var details: some View {
         MinutesByHourCard(usage: usage)
-        TodayByHourCard(usage: usage, now: fixedNow ?? Date())
+        PickupsByHourCard(usage: usage)
         ChecksScrollsCard(data: usage.history?.checksAndScrolls)
         if usage.hasData {
+            TopAppsTodayCard(top: usage.topApps)
             ShortVideosCard(time: usage.shortVideos)
         }
     }
@@ -346,19 +406,20 @@ struct TodayPageContent: View {
     // MARK: Goal rings
 
     private var ringsPanel: some View {
+        let diameter: CGFloat = isCompact ? 92 : 120
         let screenTime = GoalRing(
             value: usage.hasData ? compactDuration(usage.total) : nil,
             label: "Screen time",
             state: GoalRingState(actual: usage.total, goal: usage.screenTimeGoal),
             spokenValue: usage.hasData ? usageDuration(usage.total) + " today" : nil,
-            diameter: 168
+            diameter: diameter
         )
         let pickups = GoalRing(
             value: usage.pickups.map { $0.formatted() },
             label: "Pickups",
             state: GoalRingState(actual: Double(usage.pickups ?? 0), goal: usage.pickupGoal.map(Double.init)),
             spokenValue: usage.pickups.map { "\($0.formatted()) today" },
-            diameter: 168
+            diameter: diameter
         )
         return Group {
             if typeSize.isAccessibilitySize {
@@ -368,25 +429,25 @@ struct TodayPageContent: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 14)
+        .padding(.vertical, isCompact ? 8 : 12)
         .padding(.horizontal, 16)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
     // MARK: Hourly
 
-    /// Four columns as in the mockup; two at accessibility sizes so both
-    /// numbers stay readable.
-    private var columnCount: Int { typeSize.isAccessibilitySize ? 2 : 4 }
+    /// Six columns of four rows so the day fits one screen; three at
+    /// accessibility sizes so the minutes stay readable.
+    private var columnCount: Int { typeSize.isAccessibilitySize ? 3 : 6 }
 
     private func hourlySection(clock: HourClock) -> some View {
-        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: columnCount)
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6), count: columnCount)
         let peak = (0..<24).compactMap { clock.phase(of: $0) == .future ? nil : clock.duration(of: $0) }.max() ?? 0
         let currentHour = (0..<24).first { clock.phase(of: $0) == .current }
         let shown = selectedHour ?? currentHour
 
-        return VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: columns, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(0..<24, id: \.self) { hour in
                     let phase = clock.phase(of: hour)
                     Button {
@@ -426,11 +487,11 @@ struct TodayPageContent: View {
 
     private func timeOfDaySection(clock: HourClock) -> some View {
         let peak = DayPart.allCases.compactMap { clock.summary(of: $0).duration }.max() ?? 0
-        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12),
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 10),
                             count: typeSize.isAccessibilitySize ? 1 : 2)
-        return LazyVGrid(columns: columns, spacing: 12) {
+        return LazyVGrid(columns: columns, spacing: 10) {
             ForEach(DayPart.allCases) { part in
-                DayPartTile(part: part, summary: clock.summary(of: part), peak: peak)
+                DayPartTile(part: part, summary: clock.summary(of: part), peak: peak, compact: isCompact)
             }
         }
     }
@@ -533,18 +594,16 @@ struct HourTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(hourText(hour, uppercase: true))
-                .font(.caption)
-            Text(minutesText)
-                .font(.headline.monospacedDigit())
-            Text(pickupsText)
-                .font(.caption.monospacedDigit())
+                .font(.caption2)
                 .foregroundStyle(.secondary)
+            Text(minutesText)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
         }
         .foregroundStyle(phase == .future ? Color.secondary : Color.primary)
         .lineLimit(1)
         .minimumScaleFactor(0.6)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack {
@@ -564,14 +623,11 @@ struct HourTile: View {
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
+    /// "45m"; the selected hour's line below the grid adds pickups.
     private var minutesText: String {
         guard phase != .future, let duration else { return "—" }
-        return usageMinutes(duration)
-    }
-
-    private var pickupsText: String {
-        guard phase != .future, let pickups else { return "—" }
-        return pickupText(pickups)
+        if duration > 0 && duration < 60 { return "<1m" }
+        return "\(Int(duration / 60))m"
     }
 
     /// Subtle green by usage; none for upcoming or unknown hours.
@@ -595,27 +651,31 @@ struct DayPartTile: View {
     let part: DayPart
     let summary: DayPartSummary
     let peak: TimeInterval
+    /// Short screens leave out the time range under the title.
+    var compact = false
 
     private let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(part.title)
-                .font(.title3.weight(.bold))
-            Text(part.range)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .font(.headline)
+            if !compact {
+                Text(part.range)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             Text(summary.duration.map(partDuration) ?? "—")
-                .font(.system(.largeTitle, weight: .bold).monospacedDigit())
+                .font(.system(.title2, weight: .bold).monospacedDigit())
                 .foregroundStyle(summary.duration == nil ? Color.secondary : Color.primary)
-                .padding(.top, 10)
+                .padding(.top, 4)
             Text(summary.pickups.map(pickupText) ?? "—")
-                .font(.body.monospacedDigit())
+                .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
         .lineLimit(1)
         .minimumScaleFactor(0.6)
-        .padding(16)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack {
