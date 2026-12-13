@@ -447,7 +447,7 @@ struct TodayPageContent: View {
         let shown = selectedHour ?? currentHour
 
         return VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: columns, spacing: 6) {
+            LazyVGrid(columns: columns, spacing: isCompact ? 5 : 6) {
                 ForEach(0..<24, id: \.self) { hour in
                     let phase = clock.phase(of: hour)
                     Button {
@@ -603,7 +603,7 @@ struct HourTile: View {
         .lineLimit(1)
         .minimumScaleFactor(0.6)
         .padding(.horizontal, 6)
-        .padding(.vertical, 5)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack {
